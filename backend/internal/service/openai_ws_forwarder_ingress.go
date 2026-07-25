@@ -1243,6 +1243,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, upstreamMessage, "")
 			}
 			terminateOnRelayedError := false
+			if isOpenAIWSInvalidPromptObservableEvent(eventType) {
+				s.recordOpenAIWSInvalidPrompt(c, account, false, lease.HandshakeHeader("x-request-id"), upstreamMessage)
+			}
 			if eventType == "error" {
 				s.handleOpenAIWSErrorEventTransientFailure(ctx, account, mappedModel, lease.HandshakeHeaders(), upstreamMessage)
 				errCodeRaw, errTypeRaw, errMsgRaw := parseOpenAIWSErrorEventFields(upstreamMessage)

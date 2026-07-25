@@ -1327,6 +1327,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				case "response.incomplete":
 					MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, payload, "")
 				}
+				if isOpenAIWSInvalidPromptObservableEvent(eventType) {
+					s.recordOpenAIWSInvalidPrompt(c, account, true, strings.TrimSpace(handshakeHeaders.Get("x-request-id")), payload)
+				}
 				errCodeRaw, errTypeRaw, errMsgRaw := parseOpenAIWSErrorEventFields(payload)
 				isPreOutputRateLimit := eventType == "error" && !wroteDownstream && isOpenAIWSRateLimitError(errCodeRaw, errTypeRaw, errMsgRaw)
 				if (eventType == "error" || eventType == "response.failed") && !failureAccountSideEffectsApplied && !isPreOutputRateLimit {
