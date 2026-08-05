@@ -134,6 +134,12 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// Mimicry may override the cached User-Agent later, even without a fingerprint.
 	body = syncOAuthBillingHeader(body, mimicUserAgent, tokenType, mimicClaudeCode, fingerprint, clientHeaders.Get("User-Agent"))
 
+	if configuredBody, err := s.applyConfiguredAnthropicServiceTier(ctx, account, body); err != nil {
+		return nil, nil, fmt.Errorf("apply configured Anthropic service_tier: %w", err)
+	} else {
+		body = configuredBody
+	}
+
 	// === 计算最终 anthropic-beta header（先于 body sanitize 与 CCH 签名）===
 	//
 	// 顺序约束：
