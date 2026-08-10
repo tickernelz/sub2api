@@ -2176,6 +2176,30 @@ func isOpenAICodexModel(model string) bool {
 	return strings.Contains(strings.ToLower(strings.TrimSpace(model)), "codex")
 }
 
+// extractOpenAIChatCompletionsReasoningEffortFromBody preserves max for direct
+// OpenAI-compatible Chat Completions upstreams. Those upstreams can support
+// provider-specific effort levels such as max even when the model is not in the
+// built-in GPT-5.6 catalog; the forwarded request already preserves the value.
+func extractOpenAIChatCompletionsReasoningEffortFromBody(body []byte, modelCandidates ...string) *string {
+	reasoningEffort := strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String())
+	if reasoningEffort == "" {
+		reasoningEffort = strings.TrimSpace(gjson.GetBytes(body, "reasoning_effort").String())
+	}
+	if reasoningEffort != "" {
+		normalized := normalizeOpenAIChatCompletionsReasoningEffort(reasoningEffort)
+		if normalized == "" {
+			return nil
+		}
+		return &normalized
+	}
+
+	value := deriveOpenAIReasoningEffortFromModelCandidates(modelCandidates)
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
 func extractOpenAIReasoningEffortFromView(view openAIRequestView, modelCandidates ...string) *string {
 	reasoningEffort := view.ReasoningEffort
 	if reasoningEffort == "" {
@@ -3304,6 +3328,15 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any, modelC
 		return optionalTrimmedStringPtr(normalizeReasoningEffortMappingSource(raw))
 	}
 	return CanonicalRequestedReasoningEffort(nil, modelCandidates...)
+}
+
+func normalizeOpenAIChatCompletionsReasoningEffort(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	value = strings.NewReplacer("-", "", "_", "", " ", "").Replace(value)
+	if value == "max" {
+		return "max"
+	}
+	return normalizeOpenAIReasoningEffort(raw)
 }
 
 func normalizeOpenAIReasoningEffort(raw string) string {
