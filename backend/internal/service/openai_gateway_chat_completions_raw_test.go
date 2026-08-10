@@ -308,6 +308,17 @@ func TestForwardAsRawChatCompletions_PreservesDeepSeekMaxEffortMetadata(t *testi
 	require.Equal(t, "max", *result.ReasoningEffort)
 }
 
+func TestExtractRawChatCompletionsReasoningEffortScopesMaxToOpenAIAPIKey(t *testing.T) {
+	body := []byte(`{"reasoning_effort":"max"}`)
+
+	openAI := rawChatCompletionsTestAccount()
+	require.Equal(t, "max", *extractRawChatCompletionsReasoningEffort(openAI, body, "deepseek-v4-flash-0731"))
+	require.Equal(t, "max", *extractRawChatCompletionsReasoningEffort(openAI, body, "gpt-5.4"))
+
+	oauth := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	require.Equal(t, "xhigh", *extractRawChatCompletionsReasoningEffort(oauth, body, "gpt-5.4"))
+}
+
 func TestForwardAsRawChatCompletions_NonStreamingCapturesCacheWriteUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
