@@ -440,6 +440,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	sawTerminalEvent := false
 	sawInBandError := false
 	sawNonPingData := false
+	toolNameRestorer := newToolNameStreamRestorer(toolNameRewriteFromContext(c))
 
 	writeLineToClient := func(rawLine string) {
 		if clientDisconnected {
@@ -447,7 +448,17 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		}
 		commitHeaders()
 		streamCommitted = true
-		restored := reverseToolNamesIfPresentString(c, rawLine)
+		restored, extraBefore, emit := toolNameRestorer.RestoreSSELine(rawLine)
+		if extraBefore != "" && emit {
+			if _, err := io.WriteString(w, extraBefore+"\n\n"); err != nil {
+				clientDisconnected = true
+				logger.LegacyPrintf("service.gateway", "[Anthropic passthrough] Client disconnected during streaming, continue draining upstream for usage: account=%d", account.ID)
+				return
+			}
+		}
+		if !emit {
+			return
+		}
 		if _, err := io.WriteString(w, restored); err != nil {
 			clientDisconnected = true
 			logger.LegacyPrintf("service.gateway", "[Anthropic passthrough] Client disconnected during streaming, continue draining upstream for usage: account=%d", account.ID)
