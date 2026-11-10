@@ -1341,6 +1341,7 @@ function generateRoutedCodexFiles(
     command_code: 'Command Code',
     cline: 'Cline',
     ollama_cloud: 'Ollama Cloud',
+    meta: 'Meta Muse',
     composite: 'Composite'
   }
   const label = labels[platform]
