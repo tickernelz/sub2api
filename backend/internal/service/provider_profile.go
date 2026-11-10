@@ -237,6 +237,21 @@ var providerProfiles = map[string]*ProviderProfile{
 			},
 		},
 	},
+	PlatformMeta: {
+		Platform:         PlatformMeta,
+		DefaultMode:      AccountModePayG,
+		Routing:          ProviderRoutingByModel,
+		DefaultTestModel: DefaultMetaTestModel,
+		Modes: map[string]ProviderEndpoints{
+			AccountModePayG: {
+				BaseURLs: map[string]string{
+					APIProtocolChatCompletions: DefaultMetaBaseURL,
+					APIProtocolResponses:       DefaultMetaBaseURL,
+				},
+				ProtocolRules: DefaultMetaProtocolRules(),
+			},
+		},
+	},
 }
 
 // ollamaCloudEndpoints 是 Ollama Cloud 各额度模式共用的官方端点（Responses 为 non-stateful）。

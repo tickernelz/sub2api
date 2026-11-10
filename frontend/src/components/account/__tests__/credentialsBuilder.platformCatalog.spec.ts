@@ -59,16 +59,16 @@ const legacyZenRules = [
 ]
 
 function legacyIsMultiProtocol(platform: string): boolean {
-  return ['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline', 'ollama_cloud'].includes(platform)
+  return ['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline', 'ollama_cloud', 'meta'].includes(platform)
 }
 
 function legacySupportsResponses(platform: string): boolean {
-  return ['deepseek', 'kimi', 'minimax', 'opencode_go', 'command_code', 'ollama_cloud'].includes(platform)
+  return ['deepseek', 'kimi', 'minimax', 'opencode_go', 'command_code', 'ollama_cloud', 'meta'].includes(platform)
 }
 
 function legacyHeaderOverride(platform: string, type: string): boolean {
   // ollama_cloud：后端 IsHeaderOverrideCapable 一直放行 apikey，旧前端漏列，改由清单驱动后对齐。
-  if (['anthropic', 'openai', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline', 'ollama_cloud'].includes(platform)) {
+  if (['anthropic', 'openai', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline', 'ollama_cloud', 'meta'].includes(platform)) {
     return type === 'apikey'
   }
   if (platform === 'grok') return type === 'apikey' || type === 'oauth'
@@ -107,6 +107,8 @@ function legacyDefaultCNBaseUrl(platform: string, mode: string, protocol: CnApiP
       return mode === 'zen' ? legacyOpenCode.zenBase : legacyOpenCode.goBase
     case 'ollama_cloud':
       return 'https://ollama.com/v1'
+    case 'meta':
+      return 'https://api.meta.ai/v1'
     default:
       return ''
   }
@@ -127,7 +129,8 @@ const legacyModes: Record<string, string[]> = {
   deepseek: ['payg'],
   minimax: ['payg', 'coding'],
   opencode_go: ['go', 'zen'],
-  ollama_cloud: ['ollama_legacy', 'ollama_credits']
+  ollama_cloud: ['ollama_legacy', 'ollama_credits'],
+  meta: ['payg']
 }
 
 const probePlatforms = [
