@@ -257,6 +257,9 @@ func ProvideAccountUsageService(
 	if opsService != nil {
 		service.opsMonitoring = opsService
 	}
+	if openAIGatewayService != nil {
+		service.metaUsageProber = openAIGatewayService
+	}
 	return service
 }
 
