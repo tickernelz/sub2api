@@ -40,6 +40,7 @@ const (
 	PlatformCline = "cline"
 	// PlatformOllamaCloud 是 Ollama Cloud 订阅制聚合上游（多协议 API Key 网关）。
 	PlatformOllamaCloud = "ollama_cloud"
+	PlatformMeta        = "meta"
 	PlatformComposite   = "composite"
 )
 

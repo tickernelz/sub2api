@@ -115,7 +115,7 @@ describe('UserPlatformQuotaModal', () => {
     const rows = w.findAll('tbody tr')
     expect(rows.map(row => row.find('td').text())).toEqual([
       'anthropic', 'openai', 'gemini', 'antigravity', 'grok',
-      'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline', 'ollama_cloud',
+      'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline', 'ollama_cloud', 'meta',
     ])
     for (const row of rows) {
       const inputs = row.findAll('input[type=number]')
@@ -124,16 +124,17 @@ describe('UserPlatformQuotaModal', () => {
     }
   })
 
-  it.each(['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline'] as const)(
+  it.each(['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline', 'meta'] as const)(
     'saves edits to %s without erasing existing platform limits', async (platform) => {
       const existing: PlatformQuotaUpdateItem[] = [
         { platform: 'openai', daily_limit_usd: 10, weekly_limit_usd: 20, monthly_limit_usd: 100 },
-        ...(['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline'] as const).map(p => ({
+        ...(['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline', 'meta'] as const).map(p => ({
           platform: p, daily_limit_usd: 0, weekly_limit_usd: null, monthly_limit_usd: 50,
         })),
       ]
       apiMocks.getPlatformQuotas.mockResolvedValueOnce({ platform_quotas: existing })
-      const w = await mountAndOpen()
+      const onSuccess = vi.fn()
+      const w = await mountAndOpen({ onSuccess })
       const row = w.findAll('tbody tr').find(r => r.find('td').text() === platform)!
       const inputs = row.findAll('input[type=number]')
       expect(inputs.map(input => input.element.value)).toEqual(['0', '', '50'])
