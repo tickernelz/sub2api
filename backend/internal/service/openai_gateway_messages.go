@@ -512,6 +512,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		responsesBody = retryBody
 		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying messages Responses request after %s (account: %s)", reason, account.Name)
 	}
+	s.wrapMetaCompatResponse(ctx, account, resp)
 	defer func() { _ = resp.Body.Close() }()
 
 	// 8. Handle error response with failover
