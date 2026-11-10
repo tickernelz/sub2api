@@ -472,6 +472,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		cancelUpstream = attemptCancel
 		break
 	}
+	s.wrapMetaCompatResponse(ctx, account, resp)
 
 	// 8. Handle error response with failover
 	if resp.StatusCode >= 400 {
