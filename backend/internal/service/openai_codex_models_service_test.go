@@ -987,10 +987,13 @@ func TestBuildCodexModelsManifestForGroupUsesDeclaredImageInputModels(t *testing
 func TestBuildCodexModelsManifestForGroupUsesImageInputForEveryProvider(t *testing.T) {
 	t.Parallel()
 
-	newAccount := func(platform, model string, declared []any, syncedModalities []string) Account {
+	newAccount := func(platform, model, baseURL string, declared []any, syncedModalities []string) Account {
 		account := Account{
 			ID: 1, Platform: platform, Type: AccountTypeAPIKey,
 			Credentials: map[string]any{"model_mapping": map[string]any{model: model}},
+		}
+		if baseURL != "" {
+			account.Credentials["base_url"] = baseURL
 		}
 		if declared != nil {
 			account.Extra = map[string]any{ImageInputModelsExtraKey: declared}
@@ -1007,16 +1010,21 @@ func TestBuildCodexModelsManifestForGroupUsesImageInputForEveryProvider(t *testi
 		name       string
 		platform   string
 		model      string
+		baseURL    string
 		declared   []any
 		synced     []string
 		modalities []any
 	}{
-		{"zhipu declared model", PlatformZhipu, "glm-5.4", []any{"glm-5.4"}, nil, []any{"text", "image"}},
-		{"zhipu declaration overrides text-only metadata", PlatformZhipu, "glm-5.4", []any{"GLM-5.4"}, []string{"text"}, []any{"text", "image"}},
-		{"zhipu undeclared text model", PlatformZhipu, "glm-5.3", nil, []string{"text"}, []any{"text"}},
-		{"kimi declared model", PlatformKimi, "kimi-k3.1-pro", []any{"kimi-k3.1-pro"}, nil, []any{"text", "image"}},
-		{"minimax declared model", PlatformMiniMax, "minimax-m3", []any{"minimax-m3"}, nil, []any{"text", "image"}},
-		{"minimax undeclared model without metadata", PlatformMiniMax, "minimax-m3", nil, nil, []any{"text"}},
+		{"zhipu declared model", PlatformZhipu, "glm-5.4", "", []any{"glm-5.4"}, nil, []any{"text", "image"}},
+		{"zhipu declaration overrides text-only metadata", PlatformZhipu, "glm-5.4", "", []any{"GLM-5.4"}, []string{"text"}, []any{"text", "image"}},
+		{"zhipu undeclared text model", PlatformZhipu, "glm-5.3", "", nil, []string{"text"}, []any{"text"}},
+		{"zhipu synced image metadata", PlatformZhipu, "glm-5.4", "", nil, []string{"text", "image"}, []any{"text", "image"}},
+		{"anthropic synced image metadata", PlatformAnthropic, "claude-sonnet-5-5", "", nil, []string{"text", "image"}, []any{"text", "image"}},
+		{"kimi declared model", PlatformKimi, "kimi-k3.1-pro", "", []any{"kimi-k3.1-pro"}, nil, []any{"text", "image"}},
+		{"minimax declared model", PlatformMiniMax, "minimax-m3", "", []any{"minimax-m3"}, nil, []any{"text", "image"}},
+		{"minimax undeclared model without metadata", PlatformMiniMax, "minimax-m3", "", nil, nil, []any{"text"}},
+		{"grok declared model on a custom endpoint", PlatformGrok, "grok-vision-local", "http://grok.internal:8000/v1", []any{"grok-vision-local"}, nil, []any{"text", "image"}},
+		{"grok undeclared model on a custom endpoint", PlatformGrok, "grok-vision-local", "http://grok.internal:8000/v1", nil, nil, []any{"text"}},
 	}
 
 	for _, tt := range tests {
@@ -1024,7 +1032,7 @@ func TestBuildCodexModelsManifestForGroupUsesImageInputForEveryProvider(t *testi
 			t.Parallel()
 			const groupID int64 = 792
 			svc := &GatewayService{accountRepo: codexModelsVisibilityAccountRepo{byGroup: map[int64][]Account{
-				groupID: {newAccount(tt.platform, tt.model, tt.declared, tt.synced)},
+				groupID: {newAccount(tt.platform, tt.model, tt.baseURL, tt.declared, tt.synced)},
 			}}}
 			body, err := svc.BuildCodexModelsManifestForGroup(context.Background(),
 				&Group{ID: groupID, Platform: tt.platform}, "", []string{tt.model})
@@ -1033,6 +1041,25 @@ func TestBuildCodexModelsManifestForGroupUsesImageInputForEveryProvider(t *testi
 			require.Len(t, models, 1)
 			require.Equal(t, tt.modalities, models[0]["input_modalities"])
 		})
+	}
+}
+
+func TestConvertOpenAIModelListToCodexManifestUsesSyncedImageMetadataForEveryProvider(t *testing.T) {
+	t.Parallel()
+
+	for _, synced := range [][]string{{"text", "image"}, {"text"}} {
+		account := &Account{ID: 1, Platform: PlatformZhipu, Type: AccountTypeAPIKey, Credentials: map[string]any{}}
+		account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{
+			"glm-5.4": {ID: "glm-5.4", InputModalities: synced},
+		}})
+		body := convertOpenAIModelListToCodexManifestForAccount([]byte(`{"data":[{"id":"glm-5.4"}]}`), account)
+		models := decodeCodexManifestModels(t, body)
+		require.Len(t, models, 1)
+		want := []any{"text"}
+		if len(synced) == 2 {
+			want = []any{"text", "image"}
+		}
+		require.Equal(t, want, models[0]["input_modalities"], "synced %v", synced)
 	}
 }
 
