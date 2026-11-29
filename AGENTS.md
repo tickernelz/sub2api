@@ -227,72 +227,26 @@ Replay anchors:
 
 The fork-specific normalizer exists because model catalogs cannot enumerate every OpenAI-compatible provider's supported effort values. Upstream still decides whether the forwarded value is accepted.
 
-### G. Restore mimicked tool names across streamed `input_json_delta` fragments
+### G. Restore mimicked tool names across streamed fragments on the Anthropic API-key passthrough
 
-Claude Code mimicry renames client tools to fake names before the request goes upstream (`bash` → `extract_bas03`, `session_x` → `cc_ses_x`) and restores the real names on the way back. Restoration ran as a per-SSE-line `bytes.Replace`, which only works when a fake name is wholly contained in one line.
+Claude Code mimicry renames client tools to fake names before the request goes upstream (`bash` -> `extract_bas03`, `session_x` -> `cc_ses_x`) and restores the real names on the way back. A fake name inside a tool's arguments can be split across two `content_block_delta` lines, so a per-line replace misses it and the client calls a tool that does not exist.
 
-A fake name written into a tool's **arguments** is not. Anthropic streams tool input as `input_json_delta` fragments, so a nested tool name (for example `batch`'s `tool_calls[*].tool`) is split across two `content_block_delta` lines. Neither line contains the whole fake name, no replacement fires, and the fake name reaches the client verbatim. The client then calls a tool that does not exist and the turn fails.
+Since upstream 30fe563b1 (v0.2.36 sync) the restorer itself is upstream: `toolNameStreamRestorer` and `restoreInto` in `gateway_tool_rewrite_stream.go` cover the native stream and the Chat Completions and Responses bridges. The fork keeps only the Anthropic API-key passthrough wiring, which upstream does not convert:
 
-`toolNameStreamRestorer` closes the gap: it withholds the trailing bytes of each fragment that could still begin a fake name, prepends them to the next fragment, restores there, and releases whatever remains at `content_block_stop` as one extra `input_json_delta` event emitted before the stop line.
+- `restorePassthroughSSELine` (`gateway_tool_rewrite.go`) drives each passthrough `data:` line through `restoreInto`. A wholly held payload is not emitted (`emit=false`); a tail released at `content_block_stop` goes out first as its own `content_block_delta` event (`extraBefore`). Without a restorer (no dynamic mapping) every line gets the single-line `restoreToolNamesInBytes`.
+- `handleStreamingResponseAnthropicAPIKeyPassthrough` (`gateway_anthropic_passthrough.go`) calls it after `staleWatchdog.OnUpstreamEvent()` and usage parsing on the raw line, and keeps draining upstream when a write fails.
+- A fully held `data:` line is skipped while its `event:` header was already written; clients tolerate it because SSE dispatches on blank lines. Only the concatenation of fragments is contractual, not fragment boundaries.
 
-Required behavior:
+Do not re-add a fork restorer type. If upstream changes `restoreInto`, adapt `restorePassthroughSSELine` only.
 
-- No fake tool name may reach the client, including one split across `input_json_delta` fragments.
-- The reassembled tool-argument JSON must be byte-identical to the upstream JSON with fake names replaced by real names. Nothing is dropped, duplicated, or reordered.
-- Only `delta.partial_json` on `content_block_delta` / `input_json_delta` lines may be withheld. Every other line passes through with the existing single-line restore.
-- `content_block_stop` flushes the withheld tail for its own block before the stop line is written.
-- Restoration stays a response-side concern. It must not depend on whether the *request* installed a mapping.
-
-Required invariants:
-
-- Withheld bytes are bounded by the longest fake name minus one. The bound is derived from both `ToolNameRewrite.Reverse` and `staticToolNameRewrites`, so it stays correct when either source grows.
-- Carry state is keyed **per content-block index**, never global. Anthropic interleaves blocks; a global carry corrupts arguments by splicing one block's tail into another block's fragment.
-- A nil `*ToolNameRewrite` is legal. Static prefix restoration (`cc_sess_` → `sessions_`, `cc_ses_` → `session_`) must still work, so `newToolNameStreamRestorer(nil)` must still withhold and still restore.
-- `restoreToolNamesInBytes` stays a single-fragment helper. It is deliberately unable to span fragments; do not "fix" it, and do not delete it — the streaming restorer calls it on each joined buffer, and the five non-streaming and whole-body call sites still need it.
-- Longest-fake-name-first replacement order (`ReverseOrdered`) must survive, so a short fake name that is a prefix of a longer one is not consumed first.
-- The disguise is installed only on the **OAuth** paths (`account.IsOAuth()`, meaning `AccountTypeOAuth` or `AccountTypeSetupToken`), never on API-key requests. Restoration is intentionally wider than installation: it runs unconditionally on the passthrough stream and is a no-op when the context has no mapping.
-
-Replay anchors:
-
-- `backend/internal/service/gateway_tool_rewrite.go` — `toolNameStreamRestorer`, `newToolNameStreamRestorer`, `isPrefixOfAnyFakeName`, `splitEmittableTail`, `RestoreFragment`, `Flush`, `RestoreSSELine`; also the pre-existing `restoreToolNamesInBytes` / `reverseToolNamesIfPresent`
-- `backend/internal/service/gateway_anthropic_passthrough.go` — `handleStreamingResponseAnthropicAPIKeyPassthrough` constructs the restorer and consumes the `(out, extraBefore, emit)` triple
-- `backend/internal/service/gateway_claude_oauth_body.go` — `applyClaudeCodeOAuthMimicryToBody` installs the mapping into `gin.Context` (OAuth only)
-- `backend/internal/service/gateway_forward.go` — the other install site, under `shouldMimicClaudeCode := account.IsOAuth() && !isClaudeCode`
-- `backend/internal/service/gateway_count_tokens.go` — applies the rewrite but deliberately does **not** publish the mapping to the context
-- `backend/internal/service/gateway_tool_rewrite_test.go` — restorer unit tests, including the negative control that pins the single-fragment limitation
-- `backend/internal/service/gateway_anthropic_passthrough_toolname_test.go` — end-to-end split-fragment test through `Forward`
-
-Single-line restore call sites that were **not** converted and still use `reverseToolNamesIfPresent`:
-
-- `backend/internal/service/gateway_upstream_response.go` (`handleStreamingResponse`, plus the whole-body path)
-- `backend/internal/service/openai_gateway_messages_anthropic_native.go`
-- `backend/internal/service/gateway_forward_as_chat_completions.go`
-- `backend/internal/service/gateway_forward_as_responses.go`
-- `backend/internal/service/openai_gateway_chat_completions_anthropic_native.go`
-- `backend/internal/service/openai_gateway_responses_anthropic_native.go`
-
-Known replay hazards:
-
-- **The tail bound is `maxLen - 1`, and `maxLen` must consider both mapping sources.** Measured: `newToolNameStreamRestorer(nil)` yields `maxLen=8` from `cc_sess_`; a dynamic map containing `extract_bas03` yields `maxLen=13`. Seeding `maxLen` from `Reverse` alone regresses the static-prefix case to zero withholding and silently reopens the bug for `session_*` tools.
-- **`Flush` at `content_block_stop` is mandatory.** Without it the withheld tail is swallowed and the tool-argument JSON arrives truncated — a worse failure than the original bug, because the JSON no longer parses. Verified: a stream whose last fragment ends mid-prefix (`revi`) only survives because the stop branch emits a synthetic `content_block_delta` carrying `"revi"`.
-- **Carry must be per block index, not global.** `TestToolNameStreamRestorer_KeepsBlocksIndependent` is the guard: block 1's fragment must not consume block 0's carry.
-- **Only `partial_json` may be withheld.** `content_block_start` carries the top-level `tool_use.name` in one piece and must keep passing through the single-line restore, otherwise the tool call itself loses its name.
-- **`restoreToolNamesInBytes` cannot span fragments and must stay that way.** `TestRestoreToolNamesInBytes_CannotRestoreNameSplitAcrossFragments` asserts the limitation deliberately. If upstream refactors that helper, do not make it stateful; keep the state in the restorer.
-- **Fragment boundaries on the wire are re-cut, not preserved.** A fragment can be emitted shorter than upstream sent it, longer (when a carry is prepended), or dropped entirely when it is wholly withheld. Verified wire output: upstream fragments `"review_bas00"` + `"{\"x\":1}"` are re-emitted as `"bas"` + `"h{\"x\":1}"`. Any consumer or test that asserts fragment-for-fragment equality with upstream will fail; only the **concatenation** is contractual.
-- **A fully withheld `data:` line is skipped while its `event:` line is not.** The `emit=false` branch `continue`s after the `event: content_block_delta` header has already been written, producing a header with no data line, and the `extraBefore` flush is written before the `content_block_stop` data line rather than before its `event:` header. Verified on the wire. Clients tolerate it because SSE dispatches on blank-line boundaries, but a future rewrite that couples header and payload must handle both, and the keepalive/`inPartialEvent` bookkeeping in the same loop must not be desynchronized by the skipped line.
-- **The stale-stream watchdog and usage parsing must stay upstream of the restorer.** `staleWatchdog.OnUpstreamEvent()` and `parseSSEUsagePassthrough` run on the raw line before restoration. Moving restoration earlier, or skipping those calls on a withheld line, would let a withheld fragment look like a stalled stream or drop usage.
-- **`clientDisconnected` must not stop draining.** The `extraBefore` write sets `clientDisconnected` on failure but the loop keeps consuming upstream for usage accounting. Preserve that; an early `return` here under-bills.
-- **The mapping lives on `gin.Context` and is never cleared.** The failover loop in `backend/internal/handler/gateway_handler.go` reuses one `gin.Context` across attempts, so a mapping installed by an OAuth attempt survives into a later attempt on a different account. Restoration is idempotent for unrelated text, so this is currently harmless, but a future change that makes restoration lossy or that keys behavior off mapping presence must clear `claude_tool_name_rewrite` between attempts.
-- **Only the Anthropic API-key passthrough loop was converted.** The OAuth `/v1/messages` loop in `gateway_upstream_response.go` still restores per output block via `reverseToolNamesIfPresent`. It writes whole re-serialized SSE event blocks rather than raw fragments, so it is not obviously exposed, but it is the path where the disguise is actually installed. If a nested-name leak is reported against OAuth streaming, convert that loop next rather than re-deriving the fix.
-
-Verification for this entry:
+Verification:
 
 ```bash
 cd backend
-go test -tags=unit ./internal/service/ -run 'ToolName|RestoreSSELine|RestoreToolNames|AnthropicPassthrough_NestedToolName' -count=1
+go test -tags=unit ./internal/service/ -run 'RestoreSSELine|RestoreToolNames|AnthropicPassthrough_NestedToolName|ToolNameStream' -count=1
 ```
 
-Observed: 20 tests, all passing. Run the full `go test -tags=unit ./...` gate from section 5 before shipping; the focused run above is a feature check, not the CI gate.
+`TestGatewayService_AnthropicPassthrough_NestedToolNameSurvivesSplitDeltas` fails when the passthrough call receives a nil restorer.
 
 ### H. Meta Muse Code provider (platform `meta`)
 
@@ -376,6 +330,23 @@ Verification:
 cd backend
 go test -tags=unit ./internal/handler/admin/ -run 'GetAvailableModels' -count=1
 go test -tags=unit ./internal/service/ -run 'FetchOpenAIAccountModels|MetaAccountTestModels|AccountTestMeta' -count=1
+```
+
+### J. Image input advertised for every provider
+
+The Codex model catalog (`/backend-api/codex/models`, `/v1/models?client_version=`) tells clients which models accept images. Upstream only honors the account extra key `image_input_models` and synced metadata for OpenAI, DeepSeek, OpenCode Go and Command Code, so a declared vision model on Zhipu, Kimi, MiniMax, Meta, Anthropic, Gemini or Antigravity stayed text-only (Zhafron, ZHA-134: GLM-5.4 reads images upstream).
+
+- `groupCodexModelSupportsImageInput` has no platform allowlist; every account that serves the model decides.
+- `accountCodexModelSupportsImageInput`: providers outside the OpenAI-family and Grok branches answer from `image_input_models` first, then the synced `upstream_model_metadata` input modalities (models.dev or the upstream list), else text only. Grok also honors the declaration before its official-host list.
+- Gateway forwarding never strips images by platform; the catalog is the only capability gate in sub2api. A text-only upstream model (for example `glm-5.3`) is rejected by the upstream itself.
+
+Declare a model the registry does not know yet through the admin account API: `extra.image_input_models: ["glm-5.4"]`.
+
+Verification:
+
+```bash
+cd backend
+go test -tags=unit ./internal/service/ -run 'TestBuildCodexModelsManifestForGroupUsesImageInputForEveryProvider|TestBuildCodexModelsManifestForGroupUsesDeclaredImageInputModels' -count=1
 ```
 
 ## 3. Upstream and workflow divergence
