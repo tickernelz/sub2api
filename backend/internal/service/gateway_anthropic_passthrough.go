@@ -453,7 +453,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		}
 		commitHeaders()
 		streamCommitted = true
-		restored, extraBefore, emit := toolNameRestorer.RestoreSSELine(rawLine)
+		restored, extraBefore, emit := restorePassthroughSSELine(toolNameRestorer, toolNameRewriteFromContext(c), rawLine)
 		if extraBefore != "" && emit {
 			if _, err := io.WriteString(w, extraBefore+"\n\n"); err != nil {
 				clientDisconnected = true
