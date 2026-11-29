@@ -1199,12 +1199,6 @@ func groupCodexModelSupportsImageInput(
 			return false
 		}
 	}
-	switch platform {
-	case PlatformOpenAI, PlatformGrok, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode:
-	default:
-		return false
-	}
-
 	candidates := 0
 	for i := range accounts {
 		account := &accounts[i]
@@ -1403,12 +1397,21 @@ func accountCodexModelSupportsImageInput(account *Account, upstreamModel string)
 		// fallback unless a synced snapshot above explicitly narrows it.
 		return true
 	case PlatformGrok:
+		if accountDeclaresImageInputModel(account, upstreamModel) {
+			return true
+		}
 		if !isOfficialGrokCodexBaseURL(account.GetGrokBaseURL()) {
 			return false
 		}
 		canonical := xai.ResolveGrokTextResponsesModelID(upstreamModel)
 		return isGrokCodexImageInputModel(canonical)
 	default:
+		if accountDeclaresImageInputModel(account, upstreamModel) {
+			return true
+		}
+		if metadata, ok := account.GetUpstreamModelMetadata(upstreamModel); ok {
+			return stringSliceContains(normalizeCodexInputModalities(metadata.InputModalities), "image")
+		}
 		return false
 	}
 }
