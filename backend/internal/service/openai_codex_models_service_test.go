@@ -984,6 +984,58 @@ func TestBuildCodexModelsManifestForGroupUsesDeclaredImageInputModels(t *testing
 	}
 }
 
+func TestBuildCodexModelsManifestForGroupUsesImageInputForEveryProvider(t *testing.T) {
+	t.Parallel()
+
+	newAccount := func(platform, model string, declared []any, syncedModalities []string) Account {
+		account := Account{
+			ID: 1, Platform: platform, Type: AccountTypeAPIKey,
+			Credentials: map[string]any{"model_mapping": map[string]any{model: model}},
+		}
+		if declared != nil {
+			account.Extra = map[string]any{ImageInputModelsExtraKey: declared}
+		}
+		if syncedModalities != nil {
+			account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{
+				model: {ID: model, InputModalities: syncedModalities},
+			}})
+		}
+		return account
+	}
+
+	tests := []struct {
+		name       string
+		platform   string
+		model      string
+		declared   []any
+		synced     []string
+		modalities []any
+	}{
+		{"zhipu declared model", PlatformZhipu, "glm-5.4", []any{"glm-5.4"}, nil, []any{"text", "image"}},
+		{"zhipu declaration overrides text-only metadata", PlatformZhipu, "glm-5.4", []any{"GLM-5.4"}, []string{"text"}, []any{"text", "image"}},
+		{"zhipu undeclared text model", PlatformZhipu, "glm-5.3", nil, []string{"text"}, []any{"text"}},
+		{"kimi declared model", PlatformKimi, "kimi-k3.1-pro", []any{"kimi-k3.1-pro"}, nil, []any{"text", "image"}},
+		{"minimax declared model", PlatformMiniMax, "minimax-m3", []any{"minimax-m3"}, nil, []any{"text", "image"}},
+		{"minimax undeclared model without metadata", PlatformMiniMax, "minimax-m3", nil, nil, []any{"text"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			const groupID int64 = 792
+			svc := &GatewayService{accountRepo: codexModelsVisibilityAccountRepo{byGroup: map[int64][]Account{
+				groupID: {newAccount(tt.platform, tt.model, tt.declared, tt.synced)},
+			}}}
+			body, err := svc.BuildCodexModelsManifestForGroup(context.Background(),
+				&Group{ID: groupID, Platform: tt.platform}, "", []string{tt.model})
+			require.NoError(t, err)
+			models := decodeCodexManifestModels(t, body)
+			require.Len(t, models, 1)
+			require.Equal(t, tt.modalities, models[0]["input_modalities"])
+		})
+	}
+}
+
 func TestBuildCodexModelsManifestForGroupPrefersSyncedOpenAIImageCapabilities(t *testing.T) {
 	t.Parallel()
 
