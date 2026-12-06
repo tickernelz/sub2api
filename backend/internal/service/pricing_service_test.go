@@ -973,7 +973,7 @@ func TestDefaultPricingIncludesMetaMuseRates(t *testing.T) {
 		require.InDelta(t, 0.02, cost.TotalCost, 1e-12, size)
 	}
 
-	metaModels := pricingSvc.ListModelNamesByProvider("meta")
+	metaModels := pricingSvc.ListModelNamesForPlatform(domain.PlatformSpec{ID: domain.PlatformMeta, LiteLLMProvider: "meta"})
 	require.Contains(t, metaModels, "muse-spark-1.3")
 	require.Contains(t, metaModels, "muse-image-1.0")
 }
