@@ -92,6 +92,8 @@ Audit after a replay:
 - 11 event resets; and
 - 33 `decideStreamStall` calls.
 
+Since the v0.2.37 sync the Antigravity Claude SSE loop is upstream's free function `streamGeminiSSEAsClaude` (`antigravity_gateway_streaming.go`), shared with the Gemini Vertex compat path. It has no service receiver, so the watchdog is a parameter: Antigravity passes `newStreamWatchdogForPlatform(..., PlatformAntigravity)`, Vertex passes `nil` (no watchdog, as before the sync). The initialization for that loop lives at the caller.
+
 Do not apply the generic SSE watchdog to these paths:
 
 - native OpenAI `/v1/responses`, which has its own first-semantic-output staging and retry lifecycle;
