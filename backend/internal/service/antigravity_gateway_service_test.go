@@ -1344,6 +1344,34 @@ func TestHandleGeminiStreamingResponse_NormalComplete(t *testing.T) {
 
 // TestHandleClaudeStreamingResponse_NormalComplete
 // 验证：正常 Claude 流式转发（Gemini→Claude 转换），数据正确转换并输出
+func TestHandleClaudeStreamingResponse_StaleWatchdogFailsOverBeforeFirstEvent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	streamRetrySettingsCache.Store(&cachedStreamRetrySettings{
+		settings:  StreamRetrySettings{Enabled: true, TTFTTimeoutSeconds: streamRetryTTFTMin},
+		expiresAt: time.Now().Add(time.Minute).UnixNano(),
+	})
+	t.Cleanup(InvalidateStreamRetrySettingsCache)
+	svc := newAntigravityTestService(&config.Config{
+		Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize},
+	})
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+
+	pr, pw := io.Pipe()
+	stopUpstream := time.AfterFunc(time.Duration(streamRetryTTFTMin+5)*time.Second, func() { _ = pw.Close() })
+	t.Cleanup(func() { stopUpstream.Stop(); _ = pw.Close() })
+	resp := &http.Response{StatusCode: http.StatusOK, Body: pr, Header: http.Header{}}
+
+	_, err := svc.handleClaudeStreamingResponse(c, resp, time.Now(), "claude-sonnet-4-5")
+
+	var failover *UpstreamFailoverError
+	require.ErrorAs(t, err, &failover, "a silent upstream must trip the TTFT watchdog and fail over")
+	require.Empty(t, failover.ResponseBody, "the failover must come from the watchdog, not from the upstream closing an empty stream")
+	require.False(t, c.Writer.Written(), "failover must happen before any client output")
+}
+
 func TestHandleClaudeStreamingResponse_NormalComplete(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc := newAntigravityTestService(&config.Config{
