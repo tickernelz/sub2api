@@ -574,7 +574,7 @@ func (s *OpenAIGatewayService) collectRawChatCompletionsStream(
 		beginUpstreamResponseModelObservation(c)
 	}
 	reply := newChatCompletionsStreamAccumulator()
-	scan := s.scanCCStream(c, resp, "openai chat_completions raw", requestID, startTime, func(payload []byte, _ *apicompat.ChatCompletionsChunk) {
+	scan := s.scanCCStream(c, resp, account, upstreamModel, "openai chat_completions raw", requestID, startTime, func(payload []byte, _ *apicompat.ChatCompletionsChunk) {
 		reply.add(payload)
 	})
 	if scan.Err != nil || (!scan.SawDone && reply.finishReason() == "") {
