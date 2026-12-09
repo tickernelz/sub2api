@@ -333,6 +333,27 @@
           }
         ]
       }
+    },
+    {
+      "id": "experiential",
+      "display_name": "Experiential Labs",
+      "gateway": "openai",
+      "cn_provider": false,
+      "multi_protocol": {
+        "default_mode": "payg",
+        "default_api_protocol": "adaptive",
+        "routing": "by_inbound",
+        "modes": [
+          {
+            "mode": "payg",
+            "base_urls": {
+              "anthropic": "https://api.experientiallabs.ai",
+              "chat_completions": "https://api.experientiallabs.ai/v1",
+              "responses": "https://api.experientiallabs.ai/v1"
+            }
+          }
+        ]
+      }
     }
   ],
   "composite_precedence": [
@@ -350,6 +371,7 @@
     "command_code",
     "cline",
     "ollama_cloud",
-    "meta"
+    "meta",
+    "experiential"
   ]
 }
