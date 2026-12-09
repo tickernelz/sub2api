@@ -308,15 +308,25 @@ func NormalizeOpenAICompatiblePlatform(platform string) string {
 	return PlatformOpenAI
 }
 
-// SchedulingPlatforms 给出某个平台桶实际要纳入的平台清单：OpenAI 分组同时调度
-// Experiential Labs 账号（OpenAI 协议的聚合网关，账号常直接挂在 OpenAI 分组下）。
-// 反向不成立：experiential 分组只读自己的桶。快照构建与仓库查询共用这一处定义，
-// 新增"可服务 OpenAI 分组"的平台只改这里。
+var schedulingPlatformFamilies = map[string][]string{
+	PlatformOpenAI: {PlatformOpenAI, PlatformExperiential},
+}
+
+// SchedulingPlatforms lists the account platforms a bucket platform schedules.
 func SchedulingPlatforms(platform string) []string {
-	if platform == PlatformOpenAI {
-		return []string{PlatformOpenAI, PlatformExperiential}
+	if family, ok := schedulingPlatformFamilies[platform]; ok {
+		return family
 	}
 	return []string{platform}
+}
+
+// BuildSchedulingPlatformFamilies returns a copy for the frontend family guard.
+func BuildSchedulingPlatformFamilies() map[string][]string {
+	out := make(map[string][]string, len(schedulingPlatformFamilies))
+	for platform, family := range schedulingPlatformFamilies {
+		out[platform] = append([]string(nil), family...)
+	}
+	return out
 }
 
 // ExpandSchedulingPlatforms 把一组平台按 SchedulingPlatforms 展开并去重，保持首次
