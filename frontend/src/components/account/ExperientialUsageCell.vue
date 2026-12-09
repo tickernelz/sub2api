@@ -33,23 +33,23 @@
         :label="window.window"
         :utilization="window.utilization"
         :resets-at="window.resetsAt"
-        color="teal"
+        color="emerald"
         :data-testid="`experiential-window-${window.window}`"
       />
     </template>
     <div v-else-if="loading" class="h-3 w-24 animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
     <div v-else class="text-xs text-gray-400" :title="t('admin.accounts.experientialUsage.noSample')">-</div>
     <div
-      v-if="usage?.error || probeError"
+      v-if="probeError"
       class="max-w-[220px] truncate text-xs text-amber-600 dark:text-amber-400"
-      :title="usage?.error || probeError"
+      :title="probeError"
       data-testid="experiential-usage-error"
     >
-      {{ usage?.error || probeError }}
+      {{ probeError }}
     </div>
     <div class="flex items-center gap-1 pt-0.5">
       <span class="text-[9px] italic text-gray-400 dark:text-gray-500">
-        {{ usage?.source === 'active' ? t('admin.accounts.experientialUsage.activeSampled') : t('admin.accounts.usageWindow.passiveSampled') }}
+        {{ source === 'active' ? t('admin.accounts.experientialUsage.activeSampled') : t('admin.accounts.usageWindow.passiveSampled') }}
       </span>
       <span
         v-if="planTier"
@@ -149,9 +149,6 @@ const applyUsage = (info: AccountUsageInfo | undefined) => {
   usage.value = info?.experiential ?? undefined
   source.value = info?.source
   usageError.value = info?.error ?? ''
-  if (usage.value && source.value) {
-    usage.value = { ...usage.value }
-  }
 }
 
 const queryUsage = async () => {
