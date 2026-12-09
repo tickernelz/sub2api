@@ -55,7 +55,9 @@ const (
 	// PlatformOllamaCloud 是 Ollama Cloud 订阅制聚合上游。
 	PlatformOllamaCloud = domain.PlatformOllamaCloud
 	PlatformMeta        = domain.PlatformMeta
-	PlatformComposite   = domain.PlatformComposite
+	// PlatformExperiential 是 Experiential Labs 聚合网关（多协议 API Key 供应商）。
+	PlatformExperiential = domain.PlatformExperiential
+	PlatformComposite    = domain.PlatformComposite
 	// PlatformKiro is retained for unsupported-platform threshold tests and legacy
 	// account rows. Scheduling-threshold evaluation never pauses kiro accounts.
 	PlatformKiro = "kiro"
@@ -100,6 +102,8 @@ const (
 	DefaultCommandCodeBaseURL = "https://api.commandcode.ai/provider/v1"
 	// Cline API：只提供 Chat Completions（{base}/chat/completions）与模型列表。
 	DefaultClineBaseURL = "https://api.cline.bot/api/v1"
+	// Experiential Labs：Chat Completions / Responses / models 共用 /v1 基址。
+	DefaultExperientialBaseURL = "https://api.experientiallabs.ai/v1"
 )
 
 // 国产供应商 Anthropic 协议端点的默认 base_url（上游路径为 {base}/v1/messages）。
@@ -117,6 +121,8 @@ const (
 	DefaultOllamaCloudAnthropicBaseURL = "https://ollama.com"
 	// Command Code 的 Anthropic 端点为 /provider/v1/messages（Claude 系模型只在此端点提供）。
 	DefaultCommandCodeAnthropicBaseURL = "https://api.commandcode.ai/provider"
+	// Experiential Labs Anthropic 基址不含 /v1：nativeAnthropicTargetURL 会再拼 /v1/messages。
+	DefaultExperientialAnthropicBaseURL = "https://api.experientiallabs.ai"
 )
 
 // IsCNProvider 报告 platform 是否为国产 OpenAI 兼容供应商（kimi/zhipu/deepseek/minimax），
