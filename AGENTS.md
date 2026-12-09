@@ -351,6 +351,26 @@ cd backend
 go test -tags=unit ./internal/service/ -run 'TestBuildCodexModelsManifestForGroupUsesImageInputForEveryProvider|TestBuildCodexModelsManifestForGroupUsesDeclaredImageInputModels' -count=1
 ```
 
+### K. Experiential Labs provider (platform `experiential`)
+
+Experiential Labs (`https://docs.experientiallabs.ai`, base `https://api.experientiallabs.ai/v1`) is a multi-protocol API-key provider in the fork, not upstream:
+
+- Inference: OpenAI Chat Completions, Responses and Anthropic Messages are native (`/v1`, `/v1/messages` with the bare origin as the Anthropic base); `provider_profile.go` registers `routing: by_inbound` with `default_api_protocol: adaptive`, so an inbound protocol is forwarded on its own endpoint.
+- Models: upstream `GET /v1/models` is the catalog (test picker and upstream model sync ride the standard multi-protocol path); `credentials.model_mapping` still maps client aliases. `LiteLLMProvider` is empty because the pricing catalog has no experiential entry.
+- Usage: `ProbeExperientialUsage` reads `GET /api/whoami`, `GET /api/v1/credits`, `GET /api/v1/key` and `GET /api/gateway/keys/{api_key_id}/limits` with the account key and the account's own origin, maps USD credits/limits into `UsageInfo.Experiential`, persists a snapshot to `account.extra` (`experiential_usage_snapshot`, `experiential_usage_sampled_at`) for the account list, and force-probes on demand. The probe is wired into `AccountUsageService` through `experientialUsageProber`, the same seam as `metaUsageProber`.
+- Rate windows are display-only: they never pause scheduling; credit exhaustion is left to upstream 402/429 handling.
+- Images: `/v1/images/generations` already routes through the OpenAI gateway for any OpenAI-gateway platform; the provider needs no image-specific code.
+- OpenAI groups draw accounts from the experiential bucket too (`openAIFamilyPlatforms` in `openai_gateway_scheduling.go`): an Experiential account attached to an OpenAI group is schedulable, and an experiential group never borrows OpenAI accounts. Any new platform that should serve OpenAI groups belongs in that helper.
+- Frontend: platform catalog entry in `constants/platformCatalog.builtin.json` (drives base-URL presets, protocol rules and the create/edit modals), colors in `utils/platformColors.ts`, provider class in `utils/keyGroupProviders.ts`, group label in `components/keys/UseKeyModal.vue`, and the usage cell `components/account/ExperientialUsageCell.vue` rendered from `AccountUsageCell.vue`.
+
+Verification:
+
+```bash
+cd backend
+go test -tags=unit ./internal/service/ -run 'Experiential|OpenAIFamily' -count=1
+cd ../frontend && ./node_modules/.bin/vue-tsc -b
+```
+
 ## 3. Upstream and workflow divergence
 
 The fork follows upstream `.github/` workflows except for these intentional changes:
