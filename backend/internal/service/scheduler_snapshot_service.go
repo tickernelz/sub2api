@@ -706,7 +706,9 @@ func (s *SchedulerSnapshotService) handleBulkAccountEvent(ctx context.Context, p
 		accountGroupIDs := s.normalizeGroupIDs(account.GroupIDs)
 		switch {
 		case account.Platform != PlatformAntigravity && isConcreteRequestPlatform(account.Platform):
-			addPlatformGroups(account.Platform, accountGroupIDs)
+			for _, platform := range schedulingFamilyBucketPlatforms(account.Platform) {
+				addPlatformGroups(platform, accountGroupIDs)
+			}
 		case account.Platform == PlatformAntigravity:
 			// 批量更新可能刚关闭 mixed_scheduling，仍需清理两个兼容平台的旧快照。
 			addPlatformGroups(PlatformAntigravity, accountGroupIDs)
@@ -917,12 +919,38 @@ func (s *SchedulerSnapshotService) rebuildByAccount(ctx context.Context, account
 		buckets = append(buckets, s.bucketsForPlatform(PlatformAnthropic, groupIDs, seen)...)
 		buckets = append(buckets, s.bucketsForPlatform(PlatformGemini, groupIDs, seen)...)
 	}
+	// 平台族里的其他桶的查询也包含本平台账号（OpenAI 桶同时纳入 Experiential），
+	// 账号状态变化必须同步失效这些桶，否则旧快照最多滞留一个 full rebuild 周期。
+	for _, platform := range schedulingFamilyBucketPlatforms(account.Platform) {
+		if platform != account.Platform {
+			buckets = append(buckets, s.bucketsForPlatform(platform, groupIDs, seen)...)
+		}
+	}
 	return s.rebuildBuckets(ctx, buckets, reason)
 }
 
 // schedulerSnapshotPlatforms 返回需要维护调度快照的全部具体平台（平台清单）。
 func schedulerSnapshotPlatforms() []string {
 	return domain.CompositePrecedencePlatformIDs()
+}
+
+// schedulingFamilyBucketPlatforms 返回把 accountPlatform 纳入查询的桶平台（含其自身）：
+// 桶平台 B 的查询包含 accountPlatform 当且仅当 accountPlatform ∈ SchedulingPlatforms(B)。
+// 与 SchedulingPlatforms 共用同一份平台族定义，新增“可服务其他桶”的平台只改那一处。
+func schedulingFamilyBucketPlatforms(accountPlatform string) []string {
+	platforms := []string{accountPlatform}
+	for _, bucket := range schedulerSnapshotPlatforms() {
+		if bucket == accountPlatform {
+			continue
+		}
+		for _, member := range SchedulingPlatforms(bucket) {
+			if member == accountPlatform {
+				platforms = append(platforms, bucket)
+				break
+			}
+		}
+	}
+	return platforms
 }
 
 // 生命周期辅助函数有意排除 group0；full rebuild 构造 group0 canonical 集时必须显式调用 canonical helper。

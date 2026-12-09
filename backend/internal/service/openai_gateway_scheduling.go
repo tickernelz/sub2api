@@ -358,7 +358,8 @@ func openAICompositePoolActive(ctx context.Context) bool {
 }
 
 // openAICompositePoolAllowsAccount 判定账号是否属于本次请求的候选池。
-// 无池时恒为 false，调用方据此保持原平台相等门行为。
+// 候选平台按 SchedulingPlatforms 平台族展开（OpenAI 候选同时纳入 Experiential），
+// 与构池查询使用同一份族定义。无池时恒为 false，调用方据此保持原平台相等门行为。
 func openAICompositePoolAllowsAccount(ctx context.Context, account *Account) bool {
 	if account == nil || !account.IsOpenAICompatible() {
 		return false
@@ -367,21 +368,33 @@ func openAICompositePoolAllowsAccount(ctx context.Context, account *Account) boo
 		return false
 	}
 	for _, platform := range CompositeCandidatePlatformsFromContext(ctx) {
-		if platform == account.Platform {
-			return true
+		for _, member := range SchedulingPlatforms(platform) {
+			if member == account.Platform {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 // openAISchedulingPlatformMatchesAccount 是调度选号/sticky 的账号平台门：
-// 单平台请求保持原 NormalizeOpenAICompatiblePlatform 相等语义；
+// 单平台请求按 SchedulingPlatforms 平台族匹配（OpenAI 分组同时纳入 Experiential，
+// 与仓库查询同源；反向不成立，experiential 请求只命中 experiential 账号）；
 // 池请求改为候选池成员校验（池 immutable，选号/重试不塌缩）。
 func openAISchedulingPlatformMatchesAccount(ctx context.Context, account *Account, platform string) bool {
 	if openAICompositePoolActive(ctx) {
 		return openAICompositePoolAllowsAccount(ctx, account)
 	}
-	return account != nil && account.Platform == NormalizeOpenAICompatiblePlatform(platform)
+	if account == nil {
+		return false
+	}
+	platform = NormalizeOpenAICompatiblePlatform(platform)
+	for _, member := range SchedulingPlatforms(platform) {
+		if member == account.Platform {
+			return true
+		}
+	}
+	return false
 }
 
 // openAISchedulingModelSupported 是选号/sticky 的模型能力门：

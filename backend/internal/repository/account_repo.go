@@ -2220,7 +2220,7 @@ func (r *accountRepository) ListSchedulableByPlatform(ctx context.Context, platf
 	now := time.Now()
 	accounts, err := r.client.Account.Query().
 		Where(
-			dbaccount.PlatformEQ(platform),
+			dbaccount.PlatformIn(service.SchedulingPlatforms(platform)...),
 			dbaccount.StatusEQ(service.StatusActive),
 			dbaccount.SchedulableEQ(true),
 			tempUnschedulablePredicate(),
@@ -2250,6 +2250,7 @@ func (r *accountRepository) ListSchedulableByPlatforms(ctx context.Context, plat
 	if len(platforms) == 0 {
 		return nil, nil
 	}
+	platforms = service.ExpandSchedulingPlatforms(platforms)
 	// 仅返回可调度的活跃账号，并过滤处于过载/限流窗口的账号。
 	// 代理与分组信息统一在 accountsToService 中批量加载，避免 N+1 查询。
 	now := time.Now()
@@ -2275,7 +2276,7 @@ func (r *accountRepository) ListSchedulableUngroupedByPlatform(ctx context.Conte
 	now := time.Now()
 	accounts, err := r.client.Account.Query().
 		Where(
-			dbaccount.PlatformEQ(platform),
+			dbaccount.PlatformIn(service.SchedulingPlatforms(platform)...),
 			dbaccount.StatusEQ(service.StatusActive),
 			dbaccount.SchedulableEQ(true),
 			dbaccount.Not(dbaccount.HasAccountGroups()),
@@ -2296,6 +2297,7 @@ func (r *accountRepository) ListSchedulableUngroupedByPlatforms(ctx context.Cont
 	if len(platforms) == 0 {
 		return nil, nil
 	}
+	platforms = service.ExpandSchedulingPlatforms(platforms)
 	now := time.Now()
 	accounts, err := r.client.Account.Query().
 		Where(
@@ -2321,10 +2323,11 @@ func (r *accountRepository) ListSchedulableByGroupIDAndPlatforms(ctx context.Con
 		return nil, nil
 	}
 	// 复用按分组查询逻辑，保证分组优先级 + 账号优先级的排序与筛选一致。
+	// 平台族（OpenAI 分组同时纳入 Experiential Labs）与其他入口同源展开。
 	return r.queryAccountsByGroup(ctx, groupID, accountGroupQueryOptions{
 		status:      service.StatusActive,
 		schedulable: true,
-		platforms:   platforms,
+		platforms:   service.ExpandSchedulingPlatforms(platforms),
 	})
 }
 
