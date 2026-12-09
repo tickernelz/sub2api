@@ -2237,11 +2237,12 @@ func (r *accountRepository) ListSchedulableByPlatform(ctx context.Context, platf
 }
 
 func (r *accountRepository) ListSchedulableByGroupIDAndPlatform(ctx context.Context, groupID int64, platform string) ([]service.Account, error) {
-	// 单平台查询复用多平台逻辑，保持过滤条件与排序策略一致。
+	// 单平台查询复用多平台逻辑，保持过滤条件与排序策略一致。平台族（OpenAI 分组
+	// 同时纳入 Experiential Labs）在 service.SchedulingPlatforms 单一处定义。
 	return r.queryAccountsByGroup(ctx, groupID, accountGroupQueryOptions{
 		status:      service.StatusActive,
 		schedulable: true,
-		platforms:   []string{platform},
+		platforms:   service.SchedulingPlatforms(platform),
 	})
 }
 
@@ -2340,6 +2341,7 @@ func (r *accountRepository) ListModelAvailabilityCandidates(
 	if len(platforms) == 0 {
 		return []service.Account{}, nil
 	}
+	platforms = service.ExpandSchedulingPlatforms(platforms)
 	if groupID != nil {
 		return r.queryAccountsByGroup(ctx, *groupID, accountGroupQueryOptions{
 			status:               service.StatusActive,
