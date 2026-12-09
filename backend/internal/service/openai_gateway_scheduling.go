@@ -308,6 +308,35 @@ func NormalizeOpenAICompatiblePlatform(platform string) string {
 	return PlatformOpenAI
 }
 
+// SchedulingPlatforms 给出某个平台桶实际要纳入的平台清单：OpenAI 分组同时调度
+// Experiential Labs 账号（OpenAI 协议的聚合网关，账号常直接挂在 OpenAI 分组下）。
+// 反向不成立：experiential 分组只读自己的桶。快照构建与仓库查询共用这一处定义，
+// 新增"可服务 OpenAI 分组"的平台只改这里。
+func SchedulingPlatforms(platform string) []string {
+	if platform == PlatformOpenAI {
+		return []string{PlatformOpenAI, PlatformExperiential}
+	}
+	return []string{platform}
+}
+
+// ExpandSchedulingPlatforms 把一组平台按 SchedulingPlatforms 展开并去重，保持首次
+// 出现顺序。仓库层在单平台 / 多平台查询前统一调用，因此快照桶与直查两条链路都
+// 拿到同一个平台族。
+func ExpandSchedulingPlatforms(platforms []string) []string {
+	expanded := make([]string, 0, len(platforms))
+	seen := make(map[string]struct{}, len(platforms))
+	for _, platform := range platforms {
+		for _, member := range SchedulingPlatforms(platform) {
+			if _, exists := seen[member]; exists {
+				continue
+			}
+			seen[member] = struct{}{}
+			expanded = append(expanded, member)
+		}
+	}
+	return expanded
+}
+
 // ---- composite account_pool 契约接入点（增量2A） ----
 //
 // 池上下文与模型能力谓词的所有权在增量1（composite_platform.go /
@@ -1603,45 +1632,7 @@ func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, grou
 	if openAICompositePoolActive(ctx) {
 		return s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
 	}
-	return s.listSchedulableAccountsForPlatforms(ctx, groupID, openAIFamilyPlatforms(platform))
-}
-
-// openAIFamilyPlatforms 给出某个入站平台要从哪些平台桶取号。Experiential Labs 是
-// OpenAI 协议的聚合网关（chat / responses / messages 原生端点），其账号要能挂在
-// OpenAI 分组里直接调度，因此 OpenAI 分组同时读取 experiential 桶；反向不成立，
-// experiential 分组只读自己的桶。
-func openAIFamilyPlatforms(platform string) []string {
-	if NormalizeOpenAICompatiblePlatform(platform) == PlatformOpenAI {
-		return []string{PlatformOpenAI, PlatformExperiential}
-	}
-	return []string{platform}
-}
-
-// listSchedulableAccountsForPlatforms 逐平台读取既有单平台桶并按账号 ID 去重合并。
-// 每个桶仍走 snapshot→DB fallback 与各自的限流/阈值过滤，语义与单平台完全等价。
-func (s *OpenAIGatewayService) listSchedulableAccountsForPlatforms(ctx context.Context, groupID *int64, platforms []string) ([]Account, error) {
-	if len(platforms) == 1 {
-		return s.listSchedulableAccountsSinglePlatform(ctx, groupID, platforms[0])
-	}
-	merged := make([]Account, 0, len(platforms)*4)
-	seen := make(map[int64]struct{}, len(platforms)*4)
-	for _, platform := range platforms {
-		if compositePoolPlatformDenied(ctx, platform) {
-			continue
-		}
-		bucket, err := s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
-		if err != nil {
-			return nil, err
-		}
-		for i := range bucket {
-			if _, duplicate := seen[bucket[i].ID]; duplicate {
-				continue
-			}
-			seen[bucket[i].ID] = struct{}{}
-			merged = append(merged, bucket[i])
-		}
-	}
-	return merged, nil
+	return s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
 }
 
 // listSchedulableAccountsForCompositePool 逐候选 platform 读取既有单平台桶并把
