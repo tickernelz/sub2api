@@ -102,8 +102,6 @@ const filteredGroups = computed(() => {
         (g) => g.platform === 'antigravity' || g.platform === 'anthropic' || g.platform === 'gemini' || g.platform === 'composite'
       )
     } else {
-      // 默认：只能选择会把该平台账号纳入调度的分组（Experiential 账号可进 OpenAI 分组，
-      // 反向不成立）；composite 分组可接收任意具体平台账号
       const allowed = schedulingGroupPlatforms(props.platform)
       result = result.filter((g) => allowed.includes(g.platform) || g.platform === 'composite')
     }
