@@ -63,6 +63,7 @@ import GroupBadge from './GroupBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { Group, GroupPlatform } from '@/types'
 import { useAuthStore } from '@/stores'
+import { schedulingGroupPlatforms } from '@/utils/platformFamily'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -101,8 +102,10 @@ const filteredGroups = computed(() => {
         (g) => g.platform === 'antigravity' || g.platform === 'anthropic' || g.platform === 'gemini' || g.platform === 'composite'
       )
     } else {
-      // 默认：只能选择同 platform 的分组；composite 分组可接收任意具体平台账号
-      result = result.filter((g) => g.platform === props.platform || g.platform === 'composite')
+      // 默认：只能选择会把该平台账号纳入调度的分组（Experiential 账号可进 OpenAI 分组，
+      // 反向不成立）；composite 分组可接收任意具体平台账号
+      const allowed = schedulingGroupPlatforms(props.platform)
+      result = result.filter((g) => allowed.includes(g.platform) || g.platform === 'composite')
     }
   }
   if (isSearchable.value && searchText.value) {
