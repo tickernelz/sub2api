@@ -1762,3 +1762,42 @@ func idsOfAccounts(accounts []service.Account) []int64 {
 	}
 	return out
 }
+
+func (s *AccountRepoSuite) TestListSchedulablePlatformFamilyIncludesExperiential() {
+	openai := mustCreateAccount(s.T(), s.client, &service.Account{Name: "fam-openai", Platform: service.PlatformOpenAI, Schedulable: true})
+	exp := mustCreateAccount(s.T(), s.client, &service.Account{Name: "fam-exp", Platform: service.PlatformExperiential, Schedulable: true})
+	anthropic := mustCreateAccount(s.T(), s.client, &service.Account{Name: "fam-anthropic", Platform: service.PlatformAnthropic, Schedulable: true})
+
+	accounts, err := s.repo.ListSchedulableByPlatform(s.ctx, service.PlatformOpenAI)
+	s.Require().NoError(err)
+	s.Require().Len(accounts, 2, "single-platform entry must follow the platform family")
+	s.Require().ElementsMatch([]int64{openai.ID, exp.ID}, accountIDs(accounts))
+
+	accounts, err = s.repo.ListSchedulableByPlatforms(s.ctx, []string{service.PlatformOpenAI, service.PlatformExperiential})
+	s.Require().NoError(err)
+	s.Require().Len(accounts, 2, "plural entry must expand and dedupe the family")
+	s.Require().ElementsMatch([]int64{openai.ID, exp.ID}, accountIDs(accounts))
+
+	accounts, err = s.repo.ListSchedulableByPlatform(s.ctx, service.PlatformExperiential)
+	s.Require().NoError(err)
+	s.Require().Len(accounts, 1, "an Experiential query must not borrow OpenAI accounts")
+	s.Require().Equal(exp.ID, accounts[0].ID)
+	_ = anthropic
+
+	accounts, err = s.repo.ListSchedulableUngroupedByPlatform(s.ctx, service.PlatformOpenAI)
+	s.Require().NoError(err)
+	s.Require().Len(accounts, 2, "ungrouped single-platform entry must follow the platform family")
+	s.Require().ElementsMatch([]int64{openai.ID, exp.ID}, accountIDs(accounts))
+
+	accounts, err = s.repo.ListSchedulableUngroupedByPlatforms(s.ctx, []string{service.PlatformOpenAI})
+	s.Require().NoError(err)
+	s.Require().Len(accounts, 2, "ungrouped plural entry must follow the platform family")
+	s.Require().ElementsMatch([]int64{openai.ID, exp.ID}, accountIDs(accounts))
+
+	group := mustCreateGroup(s.T(), s.client, &service.Group{Name: "g-exp-family"})
+	mustBindAccountToGroup(s.T(), s.client, exp.ID, group.ID, 1)
+	accounts, err = s.repo.ListSchedulableByGroupIDAndPlatforms(s.ctx, group.ID, []string{service.PlatformOpenAI})
+	s.Require().NoError(err)
+	s.Require().Len(accounts, 1, "a grouped plural entry must include the Experiential account for an OpenAI query")
+	s.Require().Equal(exp.ID, accounts[0].ID)
+}

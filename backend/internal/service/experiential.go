@@ -193,9 +193,6 @@ func (s *OpenAIGatewayService) ProbeExperientialUsage(ctx context.Context, accou
 	if whoami != nil {
 		usage.OrgID = strings.TrimSpace(whoami.OrgID)
 		usage.KeyID = strings.TrimSpace(whoami.KeyID)
-		if usage.KeyLabel == "" {
-			usage.KeyLabel = strings.TrimSpace(whoami.KeyName)
-		}
 	}
 
 	credits, err := experientialGet[struct {
