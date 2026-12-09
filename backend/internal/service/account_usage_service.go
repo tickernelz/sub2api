@@ -285,6 +285,9 @@ type UsageInfo struct {
 	// 错误码（机器可读）：forbidden / unauthenticated / access_token_expired / rate_limited / network_error
 	ErrorCode string `json:"error_code,omitempty"`
 
+	// Experiential Labs 官方用量：组织信用额度、密钥用量与速率窗口。
+	Experiential *ExperientialUsage `json:"experiential,omitempty"`
+
 	// 获取 usage 时的错误信息（降级返回，而非 500）
 	Error string `json:"error,omitempty"`
 }
@@ -360,6 +363,7 @@ type AccountUsageService struct {
 	agentIdentityWS         agentIdentityWSConnectionInvalidator
 	opsMonitoring           opsMonitoringStatusReader
 	metaUsageProber         metaUsageProber
+	experientialUsageProber experientialUsageProber
 }
 
 // NewAccountUsageService 创建AccountUsageService实例
@@ -437,6 +441,10 @@ func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *A
 			s.tryClearRecoverableAccountError(ctx, account)
 		}
 		return usage, err
+	}
+
+	if account.IsExperiential() {
+		return s.getExperientialUsage(ctx, account, forceProbe)
 	}
 
 	if account.Platform == PlatformGemini {

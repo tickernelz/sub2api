@@ -948,7 +948,7 @@ export interface UpdateGroupRequest {
 // ==================== Account & Proxy Types ====================
 
 /** 前端内置专属界面（图标、配色、表单等）的平台。 */
-export type KnownAccountPlatform = 'anthropic' | 'openai' | 'gemini' | 'antigravity' | 'grok' | 'kimi' | 'zhipu' | 'deepseek' | 'minimax' | 'opencode_go' | 'typesafe' | 'command_code' | 'cline' | 'ollama_cloud' | 'meta'
+export type KnownAccountPlatform = 'anthropic' | 'openai' | 'gemini' | 'antigravity' | 'grok' | 'kimi' | 'zhipu' | 'deepseek' | 'minimax' | 'opencode_go' | 'typesafe' | 'command_code' | 'cline' | 'ollama_cloud' | 'meta' | 'experiential'
 /**
  * 账号平台：内置平台，或后端平台清单中新登记的平台（任意字符串）。
  * `string & {}` 保留内置平台的字面量补全。
@@ -1521,6 +1521,46 @@ export interface GrokBillingSummary {
   failed_windows?: string[]
 }
 
+export interface ExperientialPlanWindow {
+  window: string
+  used_tokens: number
+  limit_tokens: number
+  remaining_tokens: number
+  resets_at?: string
+}
+
+export interface ExperientialRateLimits {
+  spend_cap_usd?: number | null
+  spend_cap_period?: string
+  requests_per_minute?: number | null
+  tokens_per_minute?: number | null
+  tokens_per_hour?: number | null
+  tokens_per_day?: number | null
+  tier?: string
+  source?: string
+}
+
+export interface ExperientialUsageInfo {
+  total_credits: number
+  total_usage: number
+  balance: number
+  plan_tier?: string
+  key_label?: string
+  key_usage: number
+  key_limit?: number | null
+  key_limit_remaining?: number | null
+  key_limit_reset?: string
+  usage_daily: number
+  usage_weekly: number
+  usage_monthly: number
+  is_free_tier?: boolean
+  rate_limits?: ExperientialRateLimits | null
+  windows?: ExperientialPlanWindow[] | null
+  org_id?: string
+  key_id?: string
+  sampled_at?: string
+}
+
 export interface AccountUsageInfo {
   source?: 'passive' | 'active'
   updated_at: string | null
@@ -1560,6 +1600,7 @@ export interface AccountUsageInfo {
     amount?: number
     minimum_balance?: number
   }> | null
+  experiential?: ExperientialUsageInfo | null
   // Antigravity 403 forbidden 状态
   is_forbidden?: boolean
   forbidden_reason?: string

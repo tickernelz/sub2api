@@ -21,7 +21,8 @@ const PROVIDER_BY_PLATFORM: Record<GroupPlatform, KeyGroupProvider> = {
   command_code: 'other',
   cline: 'other',
   ollama_cloud: 'other',
-  meta: 'other'
+  meta: 'other',
+  experiential: 'other'
 }
 
 export function getKeyGroupProvider(platform: GroupPlatform): KeyGroupProvider {

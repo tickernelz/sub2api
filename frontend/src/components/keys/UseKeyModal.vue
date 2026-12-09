@@ -1342,6 +1342,7 @@ function generateRoutedCodexFiles(
     cline: 'Cline',
     ollama_cloud: 'Ollama Cloud',
     meta: 'Meta Muse',
+    experiential: 'Experiential Labs',
     composite: 'Composite'
   }
   const label = labels[platform]

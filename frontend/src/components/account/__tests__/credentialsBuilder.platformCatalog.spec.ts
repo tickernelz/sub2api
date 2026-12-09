@@ -109,6 +109,8 @@ function legacyDefaultCNBaseUrl(platform: string, mode: string, protocol: CnApiP
       return 'https://ollama.com/v1'
     case 'meta':
       return 'https://api.meta.ai/v1'
+    case 'experiential':
+      return 'https://api.experientiallabs.ai/v1'
     default:
       return ''
   }

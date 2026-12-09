@@ -237,6 +237,23 @@ var providerProfiles = map[string]*ProviderProfile{
 			},
 		},
 	},
+	PlatformExperiential: {
+		Platform:    PlatformExperiential,
+		DefaultMode: AccountModePayG,
+		Routing:     ProviderRoutingByInbound,
+		// 三种协议都有原生端点（/v1 与 /v1/messages），未显式配置时按入站协议直通。
+		DefaultAPIProtocol: APIProtocolAdaptive,
+		DefaultTestModel:   DefaultExperientialTestModel,
+		Modes: map[string]ProviderEndpoints{
+			AccountModePayG: {
+				BaseURLs: map[string]string{
+					APIProtocolChatCompletions: DefaultExperientialBaseURL,
+					APIProtocolResponses:       DefaultExperientialBaseURL,
+					APIProtocolAnthropic:       DefaultExperientialAnthropicBaseURL,
+				},
+			},
+		},
+	},
 	PlatformMeta: {
 		Platform:         PlatformMeta,
 		DefaultMode:      AccountModePayG,

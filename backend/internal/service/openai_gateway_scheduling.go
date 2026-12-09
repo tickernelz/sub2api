@@ -1603,7 +1603,45 @@ func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, grou
 	if openAICompositePoolActive(ctx) {
 		return s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
 	}
-	return s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
+	return s.listSchedulableAccountsForPlatforms(ctx, groupID, openAIFamilyPlatforms(platform))
+}
+
+// openAIFamilyPlatforms 给出某个入站平台要从哪些平台桶取号。Experiential Labs 是
+// OpenAI 协议的聚合网关（chat / responses / messages 原生端点），其账号要能挂在
+// OpenAI 分组里直接调度，因此 OpenAI 分组同时读取 experiential 桶；反向不成立，
+// experiential 分组只读自己的桶。
+func openAIFamilyPlatforms(platform string) []string {
+	if NormalizeOpenAICompatiblePlatform(platform) == PlatformOpenAI {
+		return []string{PlatformOpenAI, PlatformExperiential}
+	}
+	return []string{platform}
+}
+
+// listSchedulableAccountsForPlatforms 逐平台读取既有单平台桶并按账号 ID 去重合并。
+// 每个桶仍走 snapshot→DB fallback 与各自的限流/阈值过滤，语义与单平台完全等价。
+func (s *OpenAIGatewayService) listSchedulableAccountsForPlatforms(ctx context.Context, groupID *int64, platforms []string) ([]Account, error) {
+	if len(platforms) == 1 {
+		return s.listSchedulableAccountsSinglePlatform(ctx, groupID, platforms[0])
+	}
+	merged := make([]Account, 0, len(platforms)*4)
+	seen := make(map[int64]struct{}, len(platforms)*4)
+	for _, platform := range platforms {
+		if compositePoolPlatformDenied(ctx, platform) {
+			continue
+		}
+		bucket, err := s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
+		if err != nil {
+			return nil, err
+		}
+		for i := range bucket {
+			if _, duplicate := seen[bucket[i].ID]; duplicate {
+				continue
+			}
+			seen[bucket[i].ID] = struct{}{}
+			merged = append(merged, bucket[i])
+		}
+	}
+	return merged, nil
 }
 
 // listSchedulableAccountsForCompositePool 逐候选 platform 读取既有单平台桶并把
