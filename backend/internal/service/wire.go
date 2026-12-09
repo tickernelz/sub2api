@@ -259,6 +259,7 @@ func ProvideAccountUsageService(
 	}
 	if openAIGatewayService != nil {
 		service.metaUsageProber = openAIGatewayService
+		service.experientialUsageProber = openAIGatewayService
 	}
 	return service
 }
