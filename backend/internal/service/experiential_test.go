@@ -146,6 +146,23 @@ func TestGetExperientialUsageUsesPassiveSnapshot(t *testing.T) {
 	require.NotNil(t, info.UpdatedAt)
 }
 
+func TestPassiveUsageServesTheExperientialSnapshotWithoutProbing(t *testing.T) {
+	snapshot := &ExperientialUsage{TotalCredits: 60, TotalUsage: 42, Balance: 18, SampledAt: "2026-12-15T01:00:00Z"}
+	account := experientialTestAccount("https://api.experientiallabs.ai/v1")
+	raw, err := json.Marshal(snapshot)
+	require.NoError(t, err)
+	account.Extra[experientialUsageSnapshotExtraKey] = json.RawMessage(raw)
+	prober := &stubExperientialProber{err: errors.New("passive must not probe")}
+
+	svc := &AccountUsageService{experientialUsageProber: prober}
+	info, err := svc.getPassiveUsageForAccount(context.Background(), account)
+	require.NoError(t, err)
+	require.Equal(t, "passive", info.Source)
+	require.Empty(t, info.Error)
+	require.NotNil(t, info.Experiential)
+	require.InDelta(t, 18, info.Experiential.Balance, 1e-9)
+}
+
 func TestGetExperientialUsageReportsProbeFailure(t *testing.T) {
 	account := experientialTestAccount("https://api.experientiallabs.ai/v1")
 	prober := &stubExperientialProber{err: errors.New("HTTP 401: invalid key")}

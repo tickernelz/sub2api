@@ -700,6 +700,9 @@ func (s *AccountUsageService) getPassiveUsageForAccount(ctx context.Context, acc
 	if account.IsMeta() {
 		return s.getMetaUsage(ctx, account)
 	}
+	if account.IsExperiential() {
+		return s.getExperientialUsage(ctx, account, false)
+	}
 	if !supportsAnthropicPassiveUsage(account) {
 		return nil, fmt.Errorf("passive usage only supported for Anthropic OAuth/SetupToken accounts")
 	}
