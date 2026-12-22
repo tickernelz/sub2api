@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
@@ -24,21 +23,7 @@ import (
 // resolveAnthropicResponsesModel returns the upstream model that a Responses
 // request for requestedModel is sent to on this account.
 func resolveAnthropicResponsesModel(account *Account, requestedModel string) string {
-	mappedModel := requestedModel
-	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-		mappedModel = account.GetMappedModel(requestedModel)
-	}
-	if mappedModel == requestedModel && account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
-		normalized := normalizeVertexAnthropicModelID(claude.NormalizeModelID(requestedModel))
-		if normalized != requestedModel {
-			mappedModel = normalized
-		}
-	} else if mappedModel == requestedModel && account.Platform == PlatformAnthropic && account.Type != AccountTypeAPIKey {
-		normalized := claude.NormalizeModelID(requestedModel)
-		if normalized != requestedModel {
-			mappedModel = normalized
-		}
-	}
+	mappedModel, _ := resolveAnthropicGatewayModel(account, requestedModel)
 	return mappedModel
 }
 
