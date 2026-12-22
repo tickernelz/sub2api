@@ -826,6 +826,14 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 		models, err := s.fetchVertexGeminiUpstreamModels(ctx, account)
 		return models, nil, nil, err
 	}
+	if account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
+		models, err := s.fetchVertexAnthropicUpstreamModels(ctx, account)
+		return models, nil, nil, err
+	}
+	if account.IsBedrock() {
+		models, err := s.fetchBedrockAnthropicUpstreamModels(ctx, account)
+		return models, nil, nil, err
+	}
 
 	req, err := s.buildUpstreamModelsRequest(ctx, account)
 	if err != nil {
@@ -1122,13 +1130,16 @@ func (s *AccountTestService) buildAnthropicUpstreamModelsRequest(ctx context.Con
 	betaHeader := ""
 
 	if account.IsOAuth() {
-		accessToken := strings.TrimSpace(account.GetCredential("access_token"))
-		if accessToken == "" && s.claudeTokenProvider != nil {
+		accessToken := ""
+		if account.Type == AccountTypeOAuth && s.claudeTokenProvider != nil {
 			token, tokenErr := s.claudeTokenProvider.GetAccessToken(ctx, account)
 			if tokenErr != nil {
 				return nil, newUpstreamModelSyncUpstreamError("Failed to get Anthropic access token", tokenErr)
 			}
 			accessToken = strings.TrimSpace(token)
+		}
+		if accessToken == "" {
+			accessToken = strings.TrimSpace(account.GetCredential("access_token"))
 		}
 		if accessToken == "" {
 			return nil, newUpstreamModelSyncConfigError("No Anthropic access token is available", nil)

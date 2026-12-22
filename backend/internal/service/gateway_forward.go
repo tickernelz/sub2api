@@ -145,8 +145,10 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			if resolved, ok := ResolveBedrockModelID(account, validationModel); ok {
 				validationModel = resolved
 			}
-		} else if account.Type == AccountTypeAPIKey {
-			validationModel = account.GetMappedModel(validationModel)
+		} else if account.Type == AccountTypeAPIKey || account.Platform == PlatformAnthropic {
+			if mapped, matched := account.ResolveMappedModel(validationModel); matched {
+				validationModel = mapped
+			}
 		}
 	}
 	if account != nil && account.Platform == PlatformAnthropic {
@@ -327,36 +329,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		return nil, err
 	}
 
-	// 应用模型映射：
-	// - APIKey 账号：使用账号级别的显式映射（如果配置），否则透传原始模型名
-	// - OAuth/SetupToken 账号：使用 Anthropic 标准映射（短ID → 长ID）
-	mappedModel := reqModel
-	mappingSource := ""
-	if account.Type == AccountTypeAPIKey {
-		mappedModel = account.GetMappedModel(reqModel)
-		if mappedModel != reqModel {
-			mappingSource = "account"
-		}
-	}
-	if mappingSource == "" && account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
-		if candidate, matched := account.ResolveMappedModel(reqModel); matched {
-			mappedModel = candidate
-			mappingSource = "account"
-		} else {
-			normalized := normalizeVertexAnthropicModelID(claude.NormalizeModelID(reqModel))
-			if normalized != reqModel {
-				mappedModel = normalized
-				mappingSource = "vertex"
-			}
-		}
-	}
-	if mappingSource == "" && account.Platform == PlatformAnthropic && account.Type != AccountTypeAPIKey {
-		normalized := claude.NormalizeModelID(reqModel)
-		if normalized != reqModel {
-			mappedModel = normalized
-			mappingSource = "prefix"
-		}
-	}
+	// 应用模型映射：所有 Anthropic 账号类型（APIKey/OAuth/SetupToken/Vertex）
+	// 先走账号级显式映射，再走 Anthropic/Vertex 的原生模型名归一化。
+	mappedModel, mappingSource := resolveAnthropicGatewayModel(account, reqModel)
 	if mappedModel != reqModel {
 		// 替换请求体中的模型名
 		if err := replaceBody(s.replaceModelInBody(body, mappedModel)); err != nil {
@@ -1080,6 +1055,50 @@ func resolveAccountUpstreamModel(account *Account, requestedModel string) string
 		return mapAntigravityModel(account, requestedModel)
 	}
 	return account.GetMappedModel(requestedModel)
+}
+
+// resolveAnthropicGatewayModel resolves the upstream model for requests handled
+// by the Anthropic protocol gateway. Explicit account model_mapping applies to
+// every Anthropic auth type (APIKey, OAuth, SetupToken, Vertex service account),
+// then provider-native normalization (Vertex dated IDs, Claude short-ID aliases).
+func resolveAnthropicGatewayModel(account *Account, requestedModel string) (string, string) {
+	if account == nil || requestedModel == "" {
+		return requestedModel, ""
+	}
+	if account.IsBedrock() {
+		resolved, ok := ResolveBedrockModelID(account, requestedModel)
+		if !ok || resolved == requestedModel {
+			return requestedModel, ""
+		}
+		if _, matched := account.ResolveMappedModel(requestedModel); matched {
+			return resolved, "account"
+		}
+		return resolved, "bedrock"
+	}
+	if account.Type == AccountTypeAPIKey || account.Platform == PlatformAnthropic {
+		if mapped, matched := account.ResolveMappedModel(requestedModel); matched {
+			if account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
+				mapped = normalizeVertexAnthropicModelID(claude.NormalizeModelID(mapped))
+			}
+			return mapped, "account"
+		}
+	}
+	if account.Platform == PlatformAnthropic {
+		if account.Type == AccountTypeServiceAccount {
+			normalized := normalizeVertexAnthropicModelID(claude.NormalizeModelID(requestedModel))
+			if normalized != requestedModel {
+				return normalized, "vertex"
+			}
+			return requestedModel, ""
+		}
+		if account.Type != AccountTypeAPIKey {
+			normalized := claude.NormalizeModelID(requestedModel)
+			if normalized != requestedModel {
+				return normalized, "prefix"
+			}
+		}
+	}
+	return requestedModel, ""
 }
 
 // needsUpstreamChannelRestrictionCheck 判断是否需要在调度循环中逐账号检查上游模型的渠道限制。

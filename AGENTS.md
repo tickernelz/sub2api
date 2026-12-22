@@ -371,6 +371,22 @@ go test -tags=unit ./internal/service/ -run 'Experiential|OpenAIFamily' -count=1
 cd ../frontend && ./node_modules/.bin/vue-tsc -b
 ```
 
+### L. Anthropic model restriction and upstream model sync for every auth type
+
+The Anthropic provider exposes the same whitelist / custom `model_mapping` editor and live upstream-model sync as other providers, for every Anthropic auth type (OAuth, setup-token, API key, Bedrock, Vertex service account).
+
+- Frontend: `CreateAccountModal.vue` and `EditAccountModal.vue` render the model restriction tabs for Anthropic OAuth/setup-token and the created Vertex service account; the Bedrock selector passes `account-id` so the sync button is enabled. OAuth creation paths (auth-code exchange and cookie/setup-token session import) and Vertex service-account creation persist `credentials.model_mapping`. Upstream sync on saved accounts runs from the edit modal (create forms have no saved account id).
+- Backend mapping: `resolveAnthropicGatewayModel` applies explicit account `model_mapping` before provider-native normalization for OAuth/setup-token/API-key/Vertex/Bedrock across `Forward`, `ForwardAsChatCompletions`, `ForwardAsResponses`, `ForwardCountTokens` and `claude55` validation. `isModelSupportedByAccount` checks the raw requested name in the mapping before falling back to `claude.NormalizeModelID` / Vertex date-suffix normalization, so short-alias mapping keys stay selectable. Bedrock keeps `ResolveBedrockModelID` for mapping and region-prefix adjustment.
+- Upstream sync: Anthropic OAuth (refresh-aware `ClaudeTokenProvider`), setup-token and API key use `GET /v1/models`; Bedrock lists `foundation-models` and `inference-profiles?typeEquals=SYSTEM_DEFINED` on the `bedrock.{region}.amazonaws.com` control plane (SigV4 for `sigv4` credentials, bearer for `apikey`) and maps Bedrock IDs back to public Claude names via `domain.DefaultBedrockModelMapping` (unknown Claude IDs remain raw); Vertex service account lists `v1beta1/publishers/anthropic/models` and keeps `claude-*` IDs.
+
+Verification:
+
+```bash
+cd backend
+go test -tags=unit ./internal/service/ -run 'TestResolveAnthropicGatewayModelCoversEveryAuthType|TestGatewayService_ForwardAppliesAnthropicOAuthModelMapping|TestIsModelSupportedByAccount_AnthropicOAuthExplicitShortAliasMapping|TestFetchUpstreamSupportedModelsBedrockAnthropic|TestFetchUpstreamSupportedModelsVertexAnthropicServiceAccountPaginatesClaude' -count=1
+cd ../frontend && ./node_modules/.bin/vitest run src/components/account/__tests__/EditAccountModal.anthropicModelRestriction.spec.ts src/components/account/__tests__/CreateAccountModal.anthropicModelRestriction.spec.ts
+```
+
 ## 3. Upstream and workflow divergence
 
 The fork follows upstream `.github/` workflows except for these intentional changes:

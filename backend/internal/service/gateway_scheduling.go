@@ -2943,13 +2943,17 @@ func (s *GatewayService) isModelSupportedByAccount(account *Account, requestedMo
 	if account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIPassthroughModelFilterEnabled() {
 		return account.IsModelSupported(requestedModel)
 	}
-	// OAuth/SetupToken 账号使用 Anthropic 标准映射（短ID → 长ID）
+	// OAuth/SetupToken/Vertex 账号先按原请求名匹配显式映射，再按 Anthropic
+	// 标准映射（短ID → 长ID / Vertex 日期后缀）回退。
 	if account.Platform == PlatformAnthropic && account.Type != AccountTypeAPIKey {
-		if account.Type == AccountTypeServiceAccount {
-			requestedModel = normalizeVertexAnthropicModelID(claude.NormalizeModelID(requestedModel))
-		} else {
-			requestedModel = claude.NormalizeModelID(requestedModel)
+		if account.IsModelSupported(requestedModel) {
+			return true
 		}
+		normalized := claude.NormalizeModelID(requestedModel)
+		if account.Type == AccountTypeServiceAccount {
+			normalized = normalizeVertexAnthropicModelID(normalized)
+		}
+		return normalized != requestedModel && account.IsModelSupported(normalized)
 	}
 	// 其他平台使用账户的模型支持检查
 	return account.IsModelSupported(requestedModel)
