@@ -85,7 +85,3 @@ func (a *Account) mlaiClientWithProxy() *mlai.Client {
 	}
 	return client.WithBaseURL(a.GetMLAIBaseURL())
 }
-
-func (a *Account) mlaiDeviceLabel() string {
-	return a.Name
-}
