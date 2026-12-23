@@ -87,15 +87,5 @@ func (a *Account) mlaiClientWithProxy() *mlai.Client {
 }
 
 func (a *Account) mlaiDeviceLabel() string {
-	if label := strings.TrimSpace(a.GetCredential("label")); label != "" {
-		return label
-	}
-	if name := strings.TrimSpace(a.Name); name != "" {
-		return name
-	}
-	return mlai.ClientSurface
-}
-
-func (a *Account) mlaiChatModel(requested string) string {
-	return strings.TrimSpace(requested)
+	return a.Name
 }
