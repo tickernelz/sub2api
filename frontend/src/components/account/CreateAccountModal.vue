@@ -5184,7 +5184,6 @@ function selectOllamaCloudPlatform() {
 }
 function selectGenericMultiProtocolPlatform(platform: string) {
   form.platform = platform
-  // ML.ai 使用 PKCE 授权码登录，模型映射与临时停调用沿用通用 OAuth 表单。
   if (platform === 'mlai') {
     form.type = 'oauth'
     accountCategory.value = 'oauth-based'

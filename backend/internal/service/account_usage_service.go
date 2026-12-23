@@ -297,7 +297,6 @@ type UsageInfo struct {
 	// Experiential Labs 官方用量：组织信用额度、密钥用量与速率窗口。
 	Experiential *ExperientialUsage `json:"experiential,omitempty"`
 
-	// ML.ai 账号快照：默认模型、可用模型与最近一次 run 的预算。
 	MLAIPlan *MLAIPlanUsage `json:"mlai_plan,omitempty"`
 
 	// 获取 usage 时的错误信息（降级返回，而非 500）
