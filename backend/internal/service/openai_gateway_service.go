@@ -523,6 +523,7 @@ type OpenAIGatewayService struct {
 	openaiAccountRuntimeBlockSequence   atomic.Uint64
 	openaiOAuth429RetryStartedAt        sync.Map // key: int64(accountID), value: time.Time
 	grokCredentialMutationLocks         sync.Map // key: int64(accountID), value: *sync.Mutex
+	mlaiBudgetPersistAt                 sync.Map
 	openaiOAuth429WindowStartUnixNano   atomic.Int64
 	openaiOAuth429WindowCount           atomic.Int64
 	openaiWSRetryMetrics                openAIWSRetryMetrics
@@ -1290,6 +1291,13 @@ func (s *OpenAIGatewayService) GetAccessToken(ctx context.Context, account *Acco
 				return "", "", errors.New("access_token not found in credentials")
 			}
 			return accessToken, "oauth", nil
+		}
+		if account.IsMLAI() {
+			token := account.GetMLAIDeviceToken()
+			if token == "" {
+				return "", "", errors.New("mlai: device token not found in credentials")
+			}
+			return token, MLAIAuthKindOAuth, nil
 		}
 		if account.IsMeta() {
 			apiKey := account.GetMetaAPIKey()

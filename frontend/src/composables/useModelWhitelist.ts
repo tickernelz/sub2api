@@ -52,6 +52,19 @@ export const claudeModels = [
   'claude-fable-5'
 ]
 
+const mlaiModels = [
+  'pixis-opus',
+  'pixis',
+  'pixis-sol',
+  'gpt-6-astra',
+  'grok-4.7',
+  'mlai-coder',
+  'claude-sonnet-5.5',
+  'claude-fable-5.2',
+  'glm-5.3',
+  'ml-ai-forge'
+]
+
 // Google Gemini
 const geminiModels = [
   // Keep in sync with backend curated Gemini lists.
@@ -553,6 +566,7 @@ export function getModelsByPlatform(platform: string): string[] {
     case 'deepseek': return deepseekModels
     case 'mistral': return mistralModels
     case 'meta': return museModels
+    case 'mlai': return mlaiModels
     case 'xai':
     case 'grok': return xaiModels
     case 'cohere': return cohereModels

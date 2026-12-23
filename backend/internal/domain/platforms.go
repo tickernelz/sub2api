@@ -53,6 +53,7 @@ var platformList = []PlatformSpec{
 	{ID: PlatformMeta, DisplayName: "Meta Muse", Gateway: PlatformGatewayOpenAI, LiteLLMProvider: "meta"},
 	// Experiential Labs 定价目录没有 experiential 条目，LiteLLMProvider 留空。
 	{ID: PlatformExperiential, DisplayName: "Experiential Labs", Gateway: PlatformGatewayOpenAI},
+	{ID: PlatformMLAI, DisplayName: "ML.ai", Gateway: PlatformGatewayOpenAI},
 }
 
 var platformIndex = func() map[string]int {

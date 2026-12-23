@@ -2860,7 +2860,7 @@
       </div>
 
       <div
-        v-if="(form.platform === 'openai' || form.platform === 'grok' || form.platform === 'meta') && isOAuthFlow"
+        v-if="(form.platform === 'openai' || form.platform === 'grok' || form.platform === 'meta' || form.platform === 'mlai') && isOAuthFlow"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
@@ -4258,6 +4258,12 @@
         :account-options="metaDeviceAccountOptions"
         @created="handleMetaAccountCreated"
       />
+      <MLAILogin
+        v-else-if="form.platform === 'mlai'"
+        :proxy-id="form.proxy_id"
+        :account-options="mlaiLoginAccountOptions"
+        @created="handleMLAICreated"
+      />
       <OAuthAuthorizationFlow
         v-else
         ref="oauthFlowRef"
@@ -4625,6 +4631,8 @@ import {
 import { adminAPI } from '@/api/admin'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import type { MetaDeviceAccountOptions } from '@/api/admin/meta'
+import type { MLAILoginAccountOptions } from '@/api/admin/mlai'
+import MLAILogin from '@/components/account/MLAILogin.vue'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import {
   useAccountOAuth,
@@ -4836,6 +4844,35 @@ const emit = defineEmits<{
   created: []
 }>()
 
+const mlaiLoginAccountOptions = computed<MLAILoginAccountOptions>(() => {
+  const credentials: Record<string, unknown> = {}
+  const modelMapping = buildModelMappingObject(modelRestrictionMode.value, allowedModels.value, modelMappings.value)
+  if (modelMapping) {
+    credentials.model_mapping = modelMapping
+  }
+  if (tempUnschedEnabled.value) {
+    const rules = buildTempUnschedRules(tempUnschedRules.value)
+    if (rules.length > 0) {
+      credentials.temp_unschedulable_enabled = true
+      credentials.temp_unschedulable_rules = rules
+    }
+  }
+  const extra = withUpstreamRequestIdHeader(undefined)
+  return {
+    name: form.name,
+    notes: form.notes || undefined,
+    concurrency: form.concurrency,
+    priority: form.priority,
+    group_ids: form.group_ids,
+    rate_multiplier: form.rate_multiplier,
+    load_factor: form.load_factor ?? undefined,
+    expires_at: form.expires_at,
+    auto_pause_on_expired: autoPauseOnExpired.value,
+    ...(Object.keys(credentials).length > 0 ? { credentials } : {}),
+    ...(extra ? { extra } : {})
+  }
+})
+
 const metaDeviceAccountOptions = computed<MetaDeviceAccountOptions>(() => {
   const credentials: Record<string, unknown> = {}
   const modelMapping = buildModelMappingObject(modelRestrictionMode.value, allowedModels.value, modelMappings.value)
@@ -4866,6 +4903,12 @@ const metaDeviceAccountOptions = computed<MetaDeviceAccountOptions>(() => {
 })
 
 function handleMetaAccountCreated() {
+  appStore.showSuccess(t('admin.accounts.accountCreated'))
+  emit('created')
+  handleClose()
+}
+
+function handleMLAICreated() {
   appStore.showSuccess(t('admin.accounts.accountCreated'))
   emit('created')
   handleClose()
@@ -5141,6 +5184,19 @@ function selectOllamaCloudPlatform() {
 }
 function selectGenericMultiProtocolPlatform(platform: string) {
   form.platform = platform
+  // ML.ai 使用 PKCE 授权码登录，模型映射与临时停调用沿用通用 OAuth 表单。
+  if (platform === 'mlai') {
+    form.type = 'oauth'
+    accountCategory.value = 'oauth-based'
+    apiProtocol.value = 'chat_completions'
+    accountMode.value = 'payg'
+    modelRestrictionMode.value = 'mapping'
+    allowedModels.value = [...getModelsByPlatform('mlai')]
+    apiKeyBaseUrl.value = defaultCNBaseUrl(platform, accountMode.value, apiProtocol.value)
+    resetAdaptiveBaseUrls(platform, accountMode.value)
+    openCodeGoProtocolRules.value = cloneOpenCodeGoProtocolRules([])
+    return
+  }
   // Meta Muse 默认走设备码登录（OAuth）；仍可在表单里切换到 API Key。
   if (platform === 'meta') {
     form.type = 'oauth'

@@ -1508,7 +1508,7 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		writeModelsList(c, platform, filter.FilterIDs([]string{typesafe.JevLatestModel}))
 		return
 	}
-	if platform == service.PlatformMeta {
+	if platform == service.PlatformMeta || platform == service.PlatformMLAI {
 		writeModelsList(c, platform, defaultModelIDsForPlatform(platform))
 		return
 	}
@@ -1827,6 +1827,8 @@ func defaultModelIDsForPlatform(platform string) []string {
 		return service.DefaultOpenCodeGoModelIDs()
 	case service.PlatformMeta:
 		return service.DefaultMetaModelIDs
+	case service.PlatformMLAI:
+		return service.DefaultMLAIModelIDs()
 	case service.PlatformTypeSafe:
 		return []string{"jev-latest"}
 	case service.PlatformOllamaCloud:

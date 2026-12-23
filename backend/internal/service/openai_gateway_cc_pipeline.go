@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/meta"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/mlai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -240,6 +241,21 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body); err != nil {
 		return nil, err
 	}
+	var mlaiRun *mlai.StartResult
+	if account.IsMLAI() {
+		run, startErr := s.startMLAIGatewayRun(ctx, account, body)
+		if startErr != nil {
+			return nil, startErr
+		}
+		gatewayURL, urlErr := mlai.ChatCompletionsURL(run.Gateway)
+		if urlErr != nil {
+			return nil, urlErr
+		}
+		body = applyMLAIRunBody(body, run, "")
+		bearerToken = run.Token
+		targetURL = gatewayURL
+		mlaiRun = run
+	}
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(body))
 	releaseUpstreamCtx()
@@ -282,6 +298,9 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 		meta.ApplyClientIdentity(upstreamReq.Header, "")
 		meta.ApplyContributorMode(upstreamReq.Header, gjson.GetBytes(body, "model").String())
 	}
+	if mlaiRun != nil {
+		account.mlaiGatewayHeaders(upstreamReq.Header, bearerToken, mlaiRun.Caps, stream)
+	}
 	// 官方 OpenCode / Command Code 上游收敛为规范客户端 UA：客户端透传的编程库
 	// UA 会命中其前置 Cloudflare bot 拦截（CF 1010/403），并被计入账号 403 strike。
 	applyOpenCodeUpstreamUserAgent(account, targetURL, upstreamReq.Header)
@@ -299,6 +318,9 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
 	if err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
+	}
+	if mlaiRun != nil {
+		s.applyMLAIRunResponse(account, mlaiRun, resp)
 	}
 	return resp, nil
 }

@@ -298,6 +298,10 @@ func ProvideMetaOAuthService(proxyRepo ProxyRepository) *MetaOAuthService {
 	return NewMetaOAuthService(proxyRepo)
 }
 
+func ProvideMLAIOAuthService(proxyRepo ProxyRepository) *MLAIOAuthService {
+	return NewMLAIOAuthService(proxyRepo)
+}
+
 func ProvideMetaTokenProvider(accountRepo AccountRepository, httpUpstream HTTPUpstream) *MetaTokenProvider {
 	return NewMetaTokenProvider(accountRepo, httpUpstream)
 }
@@ -940,6 +944,7 @@ var ProviderSet = wire.NewSet(
 	ProvideAntigravityTokenProvider,
 	ProvideGrokTokenProvider,
 	ProvideMetaOAuthService,
+	ProvideMLAIOAuthService,
 	ProvideMetaTokenProvider,
 	ProvideOpenAITokenProvider,
 	ProvideOpenAIQuotaService,

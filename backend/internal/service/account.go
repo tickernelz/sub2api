@@ -1635,7 +1635,7 @@ func (a *Account) IsOpenAIOAuthLike() bool {
 // UsesOpenAICodexProtocol preserves legacy OpenAI gateway OAuth routing for
 // accounts whose platform is implicit, while adding OpenAI SetupToken.
 func (a *Account) UsesOpenAICodexProtocol() bool {
-	if a == nil || a.IsMeta() {
+	if a == nil || a.IsMeta() || a.IsMLAI() {
 		return false
 	}
 	return a.Type == AccountTypeOAuth || a.IsOpenAIOAuthLike()
@@ -1674,6 +1674,9 @@ func (a *Account) GetOpenAIBaseURL() string {
 	}
 	if a.IsMeta() {
 		return a.GetMetaBaseURL()
+	}
+	if a.IsMLAI() {
+		return a.GetMLAIBaseURL()
 	}
 	if a.IsMultiProtocolAPIKey() && a.IsAdaptiveAPIProtocol() {
 		if baseURLs, ok := a.Credentials["api_base_urls"].(map[string]any); ok {
@@ -1784,6 +1787,9 @@ func (a *Account) GetCNProtocolBaseURL(protocol string) string {
 	}
 	if a.IsMeta() {
 		return a.GetMetaBaseURL()
+	}
+	if a.IsMLAI() {
+		return a.GetMLAIBaseURL()
 	}
 	if a.IsAdaptiveAPIProtocol() {
 		if baseURLs, ok := a.Credentials["api_base_urls"].(map[string]any); ok {
@@ -2029,6 +2035,9 @@ func (a *Account) GetOpenAIProtocolAPIKey() string {
 	if a.IsMultiProtocolAPIKey() {
 		if a.IsMeta() {
 			return a.GetMetaAPIKey()
+		}
+		if a.IsMLAI() {
+			return a.GetMLAIDeviceToken()
 		}
 		if a.Type != AccountTypeAPIKey {
 			return ""
