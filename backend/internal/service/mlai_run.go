@@ -161,9 +161,9 @@ func mlaiFolderLabel(account *Account) string {
 	for _, r := range name {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
-			cleaned.WriteRune(r)
+			_, _ = cleaned.WriteRune(r)
 		default:
-			cleaned.WriteRune('-')
+			_, _ = cleaned.WriteRune('-')
 		}
 	}
 	label := strings.Trim(cleaned.String(), "-.")

@@ -124,7 +124,7 @@ func splitTitleSentences(text string) []string {
 			}
 			continue
 		}
-		current.WriteRune(r)
+		_, _ = current.WriteRune(r)
 		if r != '.' && r != '?' && r != '!' && r != ';' {
 			continue
 		}
