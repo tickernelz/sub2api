@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/mlai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
@@ -106,6 +108,7 @@ func TestMLAIRunFinishRecordsStreamedUsage(t *testing.T) {
 	_, err := io.ReadAll(wrapped)
 	require.NoError(t, err)
 	require.NoError(t, wrapped.Close())
+	require.Eventually(t, func() bool { return seenState != "" }, 2*time.Second, 5*time.Millisecond)
 	require.Equal(t, "completed", seenState)
 	require.Equal(t, 59, seenUsage.Tokens)
 	require.Equal(t, 1, seenUsage.Calls)
@@ -205,7 +208,7 @@ func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 		result, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
 		require.NoError(t, err)
 		require.NotNil(t, result)
-		require.Len(t, upstream.requests, 3)
+		require.Eventually(t, func() bool { return len(upstream.requests) >= 3 }, 2*time.Second, 10*time.Millisecond)
 
 		startReq := upstream.requests[0]
 		require.Equal(t, "https://code.ml.ai/api/laptop", startReq.URL.String())
@@ -368,6 +371,7 @@ func TestMLAIRunResponseBodyReportsStoppedWhenStreamBreaks(t *testing.T) {
 	_, err := io.ReadAll(body)
 	require.NoError(t, err)
 	require.NoError(t, body.Close())
+	require.Eventually(t, func() bool { return state != "" }, 2*time.Second, 5*time.Millisecond)
 	require.Equal(t, "stopped", state)
 	require.Equal(t, 0, usage.Tokens)
 }
@@ -381,6 +385,7 @@ func TestMLAIRunResponseBodyReportsErrorOnErrorChunk(t *testing.T) {
 	_, err := io.ReadAll(body)
 	require.NoError(t, err)
 	require.NoError(t, body.Close())
+	require.Eventually(t, func() bool { return state != "" }, 2*time.Second, 5*time.Millisecond)
 	require.Equal(t, "error", state)
 }
 
@@ -393,6 +398,7 @@ func TestMLAIRunResponseBodyCompletesOnFinishReason(t *testing.T) {
 	_, err := io.ReadAll(body)
 	require.NoError(t, err)
 	require.NoError(t, body.Close())
+	require.Eventually(t, func() bool { return state != "" }, 2*time.Second, 5*time.Millisecond)
 	require.Equal(t, "completed", state)
 }
 
@@ -491,4 +497,101 @@ func TestMLAIRunUsesAccountFolderAndClientTitle(t *testing.T) {
 	require.Equal(t, "Fix Login Bug Sub2api", startBody["title"])
 	require.Equal(t, startBody["project"], startBody["folderProject"])
 	require.NotEqual(t, "sub2api", startBody["folder"])
+}
+
+func TestMLAIRunCloseDoesNotBlockOnSlowFinish(t *testing.T) {
+	release := make(chan struct{})
+	var finishCalls atomic.Int32
+	client := mlai.NewClient(mlaiRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		<-release
+		finishCalls.Add(1)
+		return mlaiJSONResponse(http.StatusOK, `{"ok":true}`), nil
+	}))
+	stream := "data: {\"choices\":[{\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":59}}\n\ndata: [DONE]\n\n"
+	stateCh := make(chan string, 1)
+	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(stream)), func(state string, usage mlai.FinishUsage) {
+		_ = usage
+		stateCh <- state
+		svc := &OpenAIGatewayService{}
+		account := &Account{ID: 1, Platform: PlatformMLAI}
+		run := &mlai.StartResult{Token: "mlrun_abc"}
+		svc.finishMLAIRunWithClient(account, client, run, state, usage)
+	})
+	_, err := io.ReadAll(body)
+	require.NoError(t, err)
+	start := time.Now()
+	require.NoError(t, body.Close())
+	require.Less(t, time.Since(start), 500*time.Millisecond)
+	require.Equal(t, "completed", <-stateCh)
+	close(release)
+	require.Eventually(t, func() bool { return finishCalls.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestMLAIRunRenewSurvivesRequestContextCancel(t *testing.T) {
+	expiring := time.Now().Add(2 * time.Hour).UnixMilli()
+	account := &Account{
+		ID:          206,
+		Name:        "mlai-cancel",
+		Platform:    PlatformMLAI,
+		Type:        AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "mlaid_old", "expires_at": expiring},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	renewed := make(chan struct{})
+	client := mlai.NewClient(mlaiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/api/clients":
+			close(renewed)
+			return mlaiJSONResponse(http.StatusOK, `{"renewed":true,"token":"mlaid_fresh","expires":1799000000000}`), nil
+		default:
+			return mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","gateway":"https://code.ml.ai/api/model/v1","caps":{"efforts":["low"],"headers":{}}}`), nil
+		}
+	}))
+	repo := &mlaiCredentialRepo{}
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), accountRepo: repo}
+	_, err := svc.startMLAIRunWithClient(ctx, client, account, "pixis", "low", "Reply PONG")
+	require.NoError(t, err)
+	<-renewed
+	require.Equal(t, "mlaid_fresh", repo.updated["access_token"])
+}
+
+func TestMLAIRunKeepsRequestIDAcrossStartRetries(t *testing.T) {
+	account := &Account{ID: 207, Name: "mlai-retry", Platform: PlatformMLAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "mlaid_device"}}
+	attempts := 0
+	var requestIDs []string
+	client := mlai.NewClient(mlaiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(req.Body)
+		parsed := gjson.ParseBytes(raw)
+		requestIDs = append(requestIDs, parsed.Get("run.requestId").String())
+		attempts++
+		if attempts == 1 {
+			return mlaiJSONResponse(http.StatusServiceUnavailable, `{"error":"upstream busy","code":"start_unavailable","retryKey":"retry-1"}`), nil
+		}
+		return mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","gateway":"https://code.ml.ai/api/model/v1","caps":{"efforts":["low"],"headers":{}}}`), nil
+	}))
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig()}
+	run, err := svc.startMLAIRunWithClient(context.Background(), client, account, "pixis", "low", "Reply PONG")
+	require.NoError(t, err)
+	require.NotNil(t, run)
+	require.Len(t, requestIDs, 2)
+	require.NotEmpty(t, requestIDs[0])
+	require.Equal(t, requestIDs[0], requestIDs[1])
+}
+
+func TestMLAITaskTruncationKeepsRuneBoundary(t *testing.T) {
+	multiByte := strings.Repeat("好", 2000)
+	task := mlaiTaskFromBody([]byte(`{"messages":[{"role":"user","content":` + jsonQuote(multiByte) + `}]}`))
+	require.LessOrEqual(t, len(task), mlaiTaskMaxBytes)
+	require.True(t, utf8.ValidString(task))
+	_, err := json.Marshal(task)
+	require.NoError(t, err)
+}
+
+func jsonQuote(value string) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return `""`
+	}
+	return string(encoded)
 }

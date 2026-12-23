@@ -3,14 +3,17 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
-	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/mlai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 )
 
 const (
@@ -24,6 +27,7 @@ type MLOAuthSession struct {
 	Challenge string
 	Label     string
 	ProxyURL  string
+	Port      int
 	ExpiresAt time.Time
 	Session   *mlai.Session
 }
@@ -44,10 +48,11 @@ type MLOAuthResult struct {
 type mlaiLoginStore struct {
 	mu       sync.Mutex
 	sessions map[string]*MLOAuthSession
+	now      func() time.Time
 }
 
 func newMLAILoginStore() *mlaiLoginStore {
-	return &mlaiLoginStore{sessions: make(map[string]*MLOAuthSession)}
+	return &mlaiLoginStore{sessions: make(map[string]*MLOAuthSession), now: time.Now}
 }
 
 func (s *mlaiLoginStore) set(id string, session *MLOAuthSession) {
@@ -57,7 +62,7 @@ func (s *mlaiLoginStore) set(id string, session *MLOAuthSession) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.sessions[id]; !exists && len(s.sessions) >= mlaiLoginSessionMaxKeep {
-		s.pruneLocked(time.Now())
+		s.pruneLocked(s.now())
 	}
 	s.sessions[id] = session
 }
@@ -72,7 +77,7 @@ func (s *mlaiLoginStore) get(id string) (*MLOAuthSession, bool) {
 	if !ok {
 		return nil, false
 	}
-	if time.Now().After(session.ExpiresAt) {
+	if s.now().After(session.ExpiresAt) {
 		delete(s.sessions, id)
 		return nil, false
 	}
@@ -104,11 +109,12 @@ type MLAIOAuthService struct {
 }
 
 func NewMLAIOAuthService(proxyRepo ProxyRepository) *MLAIOAuthService {
+	logins := newMLAILoginStore()
 	return &MLAIOAuthService{
-		logins:     newMLAILoginStore(),
+		logins:     logins,
 		proxyRepo:  proxyRepo,
 		httpClient: &http.Client{Timeout: 45 * time.Second},
-		now:        time.Now,
+		now:        logins.now,
 	}
 }
 
@@ -128,25 +134,61 @@ func (s *MLAIOAuthService) StartLogin(ctx context.Context, proxyID *int64, label
 		return nil, err
 	}
 	client := s.clientFor(baseURL, proxyURL)
+	if strings.TrimSpace(label) == "" {
+		label = mlaiLoginDefaultLabel()
+	}
 	pending, err := mlai.NewPendingLogin(label, mlaiLoginSessionTTL)
 	if err != nil {
 		return nil, infraerrors.Newf(http.StatusInternalServerError, "MLAI_OAUTH_START_FAILED", "%v", err)
 	}
 	loginID := mlai.NewLoginID()
+	port, portErr := mlaiReserveCallbackPort()
+	if portErr != nil {
+		return nil, infraerrors.Newf(http.StatusInternalServerError, "MLAI_OAUTH_START_FAILED", "%v", portErr)
+	}
 	s.logins.set(loginID, &MLOAuthSession{
 		State:     pending.State,
 		Verifier:  pending.Verifier,
 		Challenge: pending.Challenge,
 		Label:     pending.Label,
 		ProxyURL:  proxyURL,
+		Port:      port,
 		ExpiresAt: s.now().Add(mlaiLoginSessionTTL),
 	})
 	return &MLOAuthStart{
 		LoginID:      loginID,
-		AuthorizeURL: client.AuthorizeURL(pending.State, pending.Challenge, pending.Label, ""),
+		AuthorizeURL: client.AuthorizeURL(pending.State, pending.Challenge, pending.Label, strconv.Itoa(port)),
 		State:        pending.State,
 		ExpiresIn:    int(mlaiLoginSessionTTL / time.Second),
 	}, nil
+}
+
+func mlaiLoginDefaultLabel() string {
+	host, err := os.Hostname()
+	if err != nil || strings.TrimSpace(host) == "" {
+		return "sub2api"
+	}
+	host = strings.TrimSuffix(host, ".local")
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "sub2api"
+	}
+	if len(host) > 60 {
+		host = host[:60]
+	}
+	return host
+}
+
+func mlaiReserveCallbackPort() (int, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		return 0, err
+	}
+	return port, nil
 }
 
 func (s *MLAIOAuthService) CompleteLogin(ctx context.Context, loginID, callbackInput, baseURL string) (*MLOAuthResult, error) {
@@ -218,10 +260,8 @@ func (s *MLAIOAuthService) BuildCredentials(result *MLOAuthResult, baseURL strin
 func (s *MLAIOAuthService) clientFor(baseURL, proxyURL string) *mlai.Client {
 	base := firstNonEmptyMLAI(baseURL, DefaultMLAIBaseURL)
 	var doer = s.httpClient
-	if strings.TrimSpace(proxyURL) != "" {
-		if parsed, err := url.Parse(strings.TrimSpace(proxyURL)); err == nil && parsed.Host != "" {
-			doer = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(parsed)}}
-		}
+	if _, parsed, err := proxyurl.Parse(proxyURL); err == nil && parsed != nil {
+		doer = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(parsed)}}
 	}
 	return mlai.NewClient(doer).WithBaseURL(base)
 }

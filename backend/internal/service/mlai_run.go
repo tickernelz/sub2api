@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"unicode/utf8"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -73,6 +74,9 @@ func (s *OpenAIGatewayService) startMLAIRunWithClient(ctx context.Context, clien
 	deviceToken, tokenErr := s.mlaiDeviceToken(ctx, client, account)
 	if tokenErr != nil {
 		return nil, tokenErr
+	}
+	if request.RequestID == "" {
+		request.RequestID = uuid.NewString()
 	}
 	var lastErr error
 	for attempt := 0; attempt < mlaiStartAttempts; attempt++ {
@@ -203,7 +207,7 @@ func (s *OpenAIGatewayService) mlaiDeviceToken(ctx context.Context, client *mlai
 		}
 	}
 	s.mlaiSessionRenewAt.Store(account.ID, now)
-	renewCtx, cancel := context.WithTimeout(ctx, mlaiFinishTimeout)
+	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mlaiFinishTimeout)
 	defer cancel()
 	renewed, err := client.RenewSession(renewCtx, token)
 	if err != nil {
@@ -219,7 +223,7 @@ func (s *OpenAIGatewayService) mlaiDeviceToken(ctx context.Context, client *mlai
 		credentials[mlaiSessionExpiresKey] = renewed.Expires
 	}
 	credentials["last_refresh"] = now.UTC().Format(time.RFC3339)
-	if err := persistAccountCredentials(ctx, s.accountRepo, account, credentials); err != nil {
+	if err := persistAccountCredentials(renewCtx, s.accountRepo, account, credentials); err != nil {
 		logger.L().Warn("mlai_session_renew_persist_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 	}
 	return renewed.Token, nil
@@ -260,18 +264,29 @@ func mlaiTaskFromBody(body []byte) string {
 				continue
 			}
 			if len(text) > mlaiTaskMaxBytes {
-				text = text[:mlaiTaskMaxBytes]
+				text = mlaiTruncateAtRuneBoundary(text, mlaiTaskMaxBytes)
 			}
 			return text
 		}
 	}
 	if input := strings.TrimSpace(gjson.GetBytes(body, "input").String()); input != "" {
 		if len(input) > mlaiTaskMaxBytes {
-			input = input[:mlaiTaskMaxBytes]
+			input = mlaiTruncateAtRuneBoundary(input, mlaiTaskMaxBytes)
 		}
 		return input
 	}
 	return "Continue the conversation."
+}
+
+func mlaiTruncateAtRuneBoundary(text string, maxBytes int) string {
+	if len(text) <= maxBytes {
+		return text
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
 
 func applyMLAIRunBody(body []byte, run *mlai.StartResult, requestedEffort string) []byte {
@@ -359,13 +374,18 @@ func (b *mlaiRunResponseBody) Read(p []byte) (int, error) {
 }
 
 func (b *mlaiRunResponseBody) Close() error {
+	state := b.finishState()
+	usage := b.usage
 	b.once.Do(func() {
 		b.finalizeBufferedJSON()
-		if b.onClose != nil {
-			b.onClose(b.finishState(), b.usage)
-		}
 	})
-	return b.source.Close()
+	if err := b.source.Close(); err != nil {
+		return err
+	}
+	if b.onClose != nil {
+		go b.onClose(state, usage)
+	}
+	return nil
 }
 
 func (b *mlaiRunResponseBody) finalizeBufferedJSON() {
@@ -460,7 +480,7 @@ func (s *OpenAIGatewayService) applyMLAIRunResponse(account *Account, run *mlai.
 		return
 	}
 	resp.Body = newMLAIRunResponseBody(resp.Body, func(state string, usage mlai.FinishUsage) {
-		s.finishMLAIRun(account, run, state, usage)
+		go s.finishMLAIRun(account, run, state, usage)
 	})
 }
 

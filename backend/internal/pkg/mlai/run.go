@@ -235,15 +235,6 @@ func (c *Client) FinishRun(ctx context.Context, runToken, state string, usage Fi
 	return err
 }
 
-func (c *Client) RunStatus(ctx context.Context, runToken string) (gjson.Result, error) {
-	return c.do(ctx, laptopPath, requestOptions{
-		action:        "status",
-		token:         runToken,
-		authenticated: true,
-		payload:       map[string]any{"action": "status"},
-	})
-}
-
 func (c *Client) Whoami(ctx context.Context, deviceToken string) (gjson.Result, error) {
 	return c.do(ctx, laptopPath, requestOptions{
 		action:        "whoami",

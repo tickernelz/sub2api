@@ -2,18 +2,17 @@ package service
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/mlai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 )
 
 const (
 	DefaultMLAIBaseURL   = mlai.DefaultBaseURL
 	DefaultMLAITestModel = "pixis-opus"
 	MLAIAuthKindOAuth    = "oauth"
-	MLAIRunTokenKind     = "mlai_run"
 	mlaiDeviceTokenKey   = "access_token"
 )
 
@@ -42,10 +41,6 @@ func (a *Account) IsMLAI() bool {
 	return a != nil && a.Platform == PlatformMLAI
 }
 
-func (a *Account) IsMLAIOAuth() bool {
-	return a.IsMLAI() && a.Type == AccountTypeOAuth
-}
-
 func (a *Account) GetMLAIDeviceToken() string {
 	if !a.IsMLAI() {
 		return ""
@@ -65,13 +60,6 @@ func (a *Account) GetMLAIBaseURL() string {
 	return client.BaseURL()
 }
 
-func (a *Account) GetMLAIEmail() string {
-	if !a.IsMLAI() {
-		return ""
-	}
-	return strings.TrimSpace(a.GetCredential("email"))
-}
-
 func (a *Account) mlaiClient(doer mlai.Doer) *mlai.Client {
 	return mlai.NewClient(doer).WithBaseURL(a.GetMLAIBaseURL())
 }
@@ -79,7 +67,7 @@ func (a *Account) mlaiClient(doer mlai.Doer) *mlai.Client {
 func (a *Account) mlaiClientWithProxy() *mlai.Client {
 	client := mlai.NewClient(nil)
 	if a != nil && a.ProxyID != nil && a.Proxy != nil {
-		if parsed, err := url.Parse(strings.TrimSpace(a.Proxy.URL())); err == nil && parsed.Host != "" {
+		if _, parsed, err := proxyurl.Parse(a.Proxy.URL()); err == nil && parsed != nil {
 			client = mlai.NewClient(&http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(parsed)}})
 		}
 	}

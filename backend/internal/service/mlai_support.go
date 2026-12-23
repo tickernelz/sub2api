@@ -26,17 +26,6 @@ const (
 	mlaiSettingsTimeout      = 15 * time.Second
 )
 
-func (s *OpenAIGatewayService) mlaiDoerFor(account *Account) mlai.Doer {
-	if s == nil || s.httpUpstream == nil || account == nil {
-		return nil
-	}
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
-	}
-	return mlaiUpstreamDoer{upstream: s.httpUpstream, proxyURL: proxyURL, account: account}
-}
-
 func (s *AccountTestService) MLAIFetchCapabilities(ctx context.Context, account *Account) (*mlai.Capabilities, error) {
 	if account == nil || !account.IsMLAI() {
 		return nil, newUpstreamModelSyncUnsupportedError("Account is not an ML.ai account", nil)
@@ -392,17 +381,6 @@ func buildMLAITestChatBody(modelID, prompt string) []byte {
 	model, _ := json.Marshal(modelID)
 	return []byte(`{"model":` + string(model) + `,"messages":[{"role":"user","content":` + string(text) + `}],"stream":true,"stream_options":{"include_usage":true}}`)
 }
-
-func (s *OpenAIGatewayService) MLAICapabilities(ctx context.Context, account *Account) (*mlai.Capabilities, error) {
-	if account == nil || !account.IsMLAI() {
-		return nil, errNotMLAIAcount
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, mlaiSettingsTimeout)
-	defer cancel()
-	return account.mlaiClient(s.mlaiDoerFor(account)).FetchCapabilities(probeCtx)
-}
-
-var errNotMLAIAcount = &mlai.Error{Status: http.StatusBadRequest, Code: "not_mlai_account", Message: "account is not an ML.ai account"}
 
 func MLAIModelOptions(account *Account, caps *mlai.Capabilities) []claude.Model {
 	models := make([]claude.Model, 0)

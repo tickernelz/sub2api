@@ -29,3 +29,25 @@ func TestMetaUsageSamplingExtraIsSchedulerNeutral(t *testing.T) {
 		"manual_override_reason": "operator pin",
 	}))
 }
+
+func TestMLAIUsageSamplingExtraIsSchedulerNeutral(t *testing.T) {
+	keys := []string{
+		"mlai_usage_sampled_at",
+		"mlai_usage_run_budget",
+		"mlai_usage_account_tokens_left",
+		"mlai_usage_models",
+		"mlai_usage_efforts",
+		"mlai_usage_default_model",
+		"mlai_usage_credits_label",
+		"mlai_usage_billing",
+	}
+	for _, key := range keys {
+		require.True(t, isSchedulerNeutralExtraKey(key), key)
+	}
+
+	updates := make(map[string]any, len(keys))
+	for _, key := range keys {
+		updates[key] = 0.5
+	}
+	require.False(t, shouldEnqueueSchedulerOutboxForExtraUpdates(updates))
+}
