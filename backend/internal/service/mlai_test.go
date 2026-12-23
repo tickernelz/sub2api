@@ -78,42 +78,40 @@ func TestMLAIRunStartUsesModelMappingAndClampsEffort(t *testing.T) {
 func TestMLAIRunFinishRecordsStreamedUsage(t *testing.T) {
 	account := &Account{ID: 78, Name: "mlai-finish", Platform: PlatformMLAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "mlaid_device"}}
 	run := &mlai.StartResult{RunID: "r1", Token: "mlrun_abc", Gateway: "https://code.ml.ai/api/model/v1"}
-	var finished mlai.FinishUsage
-	var finishState string
+	finishCh := make(chan map[string]any, 1)
 	client := mlai.NewClient(mlaiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		raw, err := io.ReadAll(req.Body)
-		require.NoError(t, err)
-		require.Contains(t, string(raw), `"action":"finish"`)
+		if err != nil {
+			return nil, err
+		}
 		var payload map[string]any
-		require.NoError(t, json.Unmarshal(raw, &payload))
-		finishState, _ = payload["state"].(string)
-		usage, _ := payload["usage"].(map[string]any)
-		if tokens, ok := usage["tokens"].(float64); ok {
-			finished.Tokens = int(tokens)
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return nil, err
 		}
-		if calls, ok := usage["calls"].(float64); ok {
-			finished.Calls = int(calls)
-		}
+		finishCh <- payload
 		return mlaiJSONResponse(http.StatusOK, `{"ok":true,"finished":true,"tokens":59,"calls":1}`), nil
 	}))
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig()}
 	streamBody := "data: {\"choices\":[{\"delta\":{\"content\":\"PONG\"}}]}\n\ndata: {\"usage\":{\"prompt_tokens\":44,\"completion_tokens\":15,\"total_tokens\":59}}\n\ndata: [DONE]\n\n"
-	var seenState string
-	var seenUsage mlai.FinishUsage
+	seenCh := make(chan mlai.FinishUsage, 1)
 	wrapped := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(streamBody)), func(state string, usage mlai.FinishUsage) {
-		seenState = state
-		seenUsage = usage
+		seenCh <- usage
 		svc.finishMLAIRunWithClient(account, client, run, state, usage)
 	})
 	_, err := io.ReadAll(wrapped)
 	require.NoError(t, err)
 	require.NoError(t, wrapped.Close())
-	require.Eventually(t, func() bool { return seenState != "" }, 2*time.Second, 5*time.Millisecond)
-	require.Equal(t, "completed", seenState)
+	seenUsage := <-seenCh
 	require.Equal(t, 59, seenUsage.Tokens)
 	require.Equal(t, 1, seenUsage.Calls)
-	require.Equal(t, "completed", finishState)
-	require.Equal(t, 59, finished.Tokens)
+	payload := <-finishCh
+	require.Contains(t, payload, "action")
+	require.Equal(t, "finish", payload["action"])
+	require.Equal(t, "completed", payload["state"])
+	usage, ok := payload["usage"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, float64(59), usage["tokens"])
+	require.Equal(t, float64(1), usage["calls"])
 }
 
 func TestMLAIRunStartDailyLimitCoolsDownAccount(t *testing.T) {
@@ -173,10 +171,52 @@ func TestMLAIModelIDsFromCapabilitiesSkipsUnavailable(t *testing.T) {
 	require.Equal(t, DefaultMLAIModelIDs(), MLAIModelIDsFromCapabilities(&mlai.Capabilities{}))
 }
 
+type mlaiRecordingUpstream struct {
+	mu        sync.Mutex
+	requests  []*http.Request
+	bodies    [][]byte
+	responses []*http.Response
+}
+
+func (u *mlaiRecordingUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	var body []byte
+	if req != nil && req.Body != nil {
+		body, _ = io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.requests = append(u.requests, req)
+	u.bodies = append(u.bodies, body)
+	if len(u.responses) > 0 {
+		resp := u.responses[0]
+		u.responses = u.responses[1:]
+		return resp, nil
+	}
+	return mlaiJSONResponse(http.StatusNotFound, `{}`), nil
+}
+
+func (u *mlaiRecordingUpstream) DoWithTLS(req *http.Request, proxyURL string, accountID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return u.Do(req, proxyURL, accountID, concurrency)
+}
+
+func (u *mlaiRecordingUpstream) snapshot() ([]*http.Request, [][]byte) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]*http.Request(nil), u.requests...), append([][]byte(nil), u.bodies...)
+}
+
+func (u *mlaiRecordingUpstream) requestCount() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(u.requests)
+}
+
 func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, clientStream := range []bool{false, true} {
-		upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		upstream := &mlaiRecordingUpstream{responses: []*http.Response{
 			mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","expires":1798080616358,"budget":40000000,"accountTokensLeft":999,"gateway":"https://code.ml.ai/api/model/v1","model":{"id":"mlai-code","contextWindow":1048576,"responseReserve":32768,"vision":true},"caps":{"efforts":["low","high","max"],"nativeTools":true,"stream":true,"reasoningField":true,"maxTokensField":"max_completion_tokens","review":true,"notes":false,"headers":{}},"harness":"mlai"}`),
 			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"PONG\"}}],\"model\":\"pixis-opus\"}\n\ndata: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"delta\":{}}],\"model\":\"pixis-opus\"}\n\ndata: {\"choices\":[],\"model\":\"pixis-opus\",\"usage\":{\"prompt_tokens\":44,\"completion_tokens\":15,\"total_tokens\":59}}\n\ndata: [DONE]\n\n"))},
 			mlaiJSONResponse(http.StatusOK, `{"ok":true,"finished":true,"tokens":59,"calls":1}`),
@@ -208,15 +248,16 @@ func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 		result, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
 		require.NoError(t, err)
 		require.NotNil(t, result)
-		require.Eventually(t, func() bool { return len(upstream.requests) >= 3 }, 2*time.Second, 10*time.Millisecond)
+		require.Eventually(t, func() bool { return upstream.requestCount() >= 3 }, 2*time.Second, 10*time.Millisecond)
+		upstreamRequests, upstreamBodies := upstream.snapshot()
 
-		startReq := upstream.requests[0]
+		startReq := upstreamRequests[0]
 		require.Equal(t, "https://code.ml.ai/api/laptop", startReq.URL.String())
 		require.Equal(t, "Bearer mlaid_device", startReq.Header.Get("Authorization"))
 		require.Equal(t, mlai.ClientSurface, startReq.Header.Get("X-MLAI-Client"))
 		require.Equal(t, mlai.ClientVersion, startReq.Header.Get("X-MLAI-Version"))
 		require.Equal(t, mlai.ProtocolVersion, startReq.Header.Get("X-MLAI-Protocol"))
-		startBody := gjson.ParseBytes(upstream.bodies[0])
+		startBody := gjson.ParseBytes(upstreamBodies[0])
 		require.Equal(t, "start", startBody.Get("action").String())
 		require.Equal(t, "pixis-opus", startBody.Get("run.model").String())
 		require.Equal(t, "medium", startBody.Get("run.effort").String())
@@ -226,24 +267,24 @@ func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 		require.Equal(t, float64(1), startBody.Get("run.engineCaps").Float())
 		require.Equal(t, "Reply with the single word PONG.", startBody.Get("run.task").String())
 
-		chatReq := upstream.requests[1]
+		chatReq := upstreamRequests[1]
 		require.Equal(t, "https://code.ml.ai/api/model/v1/chat/completions", chatReq.URL.String())
 		require.Equal(t, "Bearer mlrun_abc", chatReq.Header.Get("Authorization"))
 		require.Equal(t, "mlai-engine/1 (+https://ml.ai)", chatReq.Header.Get("User-Agent"))
 		require.Empty(t, chatReq.Header.Get("Accept-Language"))
-		chatBody := gjson.ParseBytes(upstream.bodies[1])
+		chatBody := gjson.ParseBytes(upstreamBodies[1])
 		require.Equal(t, "main", chatBody.Get("model").String())
 		require.Equal(t, "low", chatBody.Get("reasoning_effort").String())
 		require.True(t, chatBody.Get("stream").Bool())
 		require.True(t, chatBody.Get("stream_options.include_usage").Bool())
 		require.Equal(t, float64(64), chatBody.Get("max_completion_tokens").Float())
 		require.False(t, chatBody.Get("max_tokens").Exists())
-		require.NotContains(t, string(upstream.bodies[1]), "gpt-6.3-astra")
+		require.NotContains(t, string(upstreamBodies[1]), "gpt-6.3-astra")
 
-		finishReq := upstream.requests[2]
+		finishReq := upstreamRequests[2]
 		require.Equal(t, "https://code.ml.ai/api/laptop", finishReq.URL.String())
 		require.Equal(t, "Bearer mlrun_abc", finishReq.Header.Get("Authorization"))
-		finishBody := gjson.ParseBytes(upstream.bodies[2])
+		finishBody := gjson.ParseBytes(upstreamBodies[2])
 		require.Equal(t, "finish", finishBody.Get("action").String())
 		require.Equal(t, "completed", finishBody.Get("state").String())
 		require.Equal(t, float64(59), finishBody.Get("usage.tokens").Float())
@@ -361,45 +402,42 @@ func TestMLAIRunStopsRunWhenGatewayURLInvalid(t *testing.T) {
 }
 
 func TestMLAIRunResponseBodyReportsStoppedWhenStreamBreaks(t *testing.T) {
-	var state string
-	var usage mlai.FinishUsage
 	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"PO\"}}],\"model\":\"pixis\"}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"NG\"}}],\"model\":\"pixis\"}\n"
+	stateCh := make(chan string, 1)
+	usageCh := make(chan mlai.FinishUsage, 1)
 	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(stream)), func(s string, u mlai.FinishUsage) {
-		state = s
-		usage = u
+		stateCh <- s
+		usageCh <- u
 	})
 	_, err := io.ReadAll(body)
 	require.NoError(t, err)
 	require.NoError(t, body.Close())
-	require.Eventually(t, func() bool { return state != "" }, 2*time.Second, 5*time.Millisecond)
-	require.Equal(t, "stopped", state)
-	require.Equal(t, 0, usage.Tokens)
+	require.Equal(t, "stopped", <-stateCh)
+	require.Equal(t, 0, (<-usageCh).Tokens)
 }
 
 func TestMLAIRunResponseBodyReportsErrorOnErrorChunk(t *testing.T) {
-	var state string
 	stream := "data: {\"error\":{\"message\":\"model unavailable\"}}\n\n"
+	stateCh := make(chan string, 1)
 	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(stream)), func(s string, _ mlai.FinishUsage) {
-		state = s
+		stateCh <- s
 	})
 	_, err := io.ReadAll(body)
 	require.NoError(t, err)
 	require.NoError(t, body.Close())
-	require.Eventually(t, func() bool { return state != "" }, 2*time.Second, 5*time.Millisecond)
-	require.Equal(t, "error", state)
+	require.Equal(t, "error", <-stateCh)
 }
 
 func TestMLAIRunResponseBodyCompletesOnFinishReason(t *testing.T) {
-	var state string
 	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"PONG\"},\"finish_reason\":\"stop\"}],\"model\":\"pixis\"}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":59}}\n\ndata: [DONE]\n\n"
+	stateCh := make(chan string, 1)
 	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(stream)), func(s string, _ mlai.FinishUsage) {
-		state = s
+		stateCh <- s
 	})
 	_, err := io.ReadAll(body)
 	require.NoError(t, err)
 	require.NoError(t, body.Close())
-	require.Eventually(t, func() bool { return state != "" }, 2*time.Second, 5*time.Millisecond)
-	require.Equal(t, "completed", state)
+	require.Equal(t, "completed", <-stateCh)
 }
 
 type mlaiCredentialRepo struct {
@@ -527,6 +565,20 @@ func TestMLAIRunCloseDoesNotBlockOnSlowFinish(t *testing.T) {
 	require.Eventually(t, func() bool { return finishCalls.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
 }
 
+type mlaiContextCredentialRepo struct {
+	AccountRepository
+	updated      map[string]any
+	liveAtCall   bool
+	callRecorded bool
+}
+
+func (r *mlaiContextCredentialRepo) UpdateCredentials(ctx context.Context, _ int64, credentials map[string]any) error {
+	r.callRecorded = true
+	r.liveAtCall = ctx.Err() == nil
+	r.updated = credentials
+	return ctx.Err()
+}
+
 func TestMLAIRunRenewSurvivesRequestContextCancel(t *testing.T) {
 	expiring := time.Now().Add(2 * time.Hour).UnixMilli()
 	account := &Account{
@@ -537,22 +589,26 @@ func TestMLAIRunRenewSurvivesRequestContextCancel(t *testing.T) {
 		Credentials: map[string]any{"access_token": "mlaid_old", "expires_at": expiring},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	renewed := make(chan struct{})
 	client := mlai.NewClient(mlaiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
 		case "/api/clients":
-			close(renewed)
+			cancel()
+			if err := req.Context().Err(); err != nil {
+				return nil, err
+			}
 			return mlaiJSONResponse(http.StatusOK, `{"renewed":true,"token":"mlaid_fresh","expires":1799000000000}`), nil
 		default:
+			if err := req.Context().Err(); err != nil {
+				return nil, err
+			}
 			return mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","gateway":"https://code.ml.ai/api/model/v1","caps":{"efforts":["low"],"headers":{}}}`), nil
 		}
 	}))
-	repo := &mlaiCredentialRepo{}
+	repo := &mlaiContextCredentialRepo{}
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), accountRepo: repo}
-	_, err := svc.startMLAIRunWithClient(ctx, client, account, "pixis", "low", "Reply PONG")
-	require.NoError(t, err)
-	<-renewed
+	_, _ = svc.startMLAIRunWithClient(ctx, client, account, "pixis", "low", "Reply PONG")
+	require.True(t, repo.callRecorded)
+	require.True(t, repo.liveAtCall)
 	require.Equal(t, "mlaid_fresh", repo.updated["access_token"])
 }
 
@@ -594,4 +650,62 @@ func jsonQuote(value string) string {
 		return `""`
 	}
 	return string(encoded)
+}
+
+func TestMLAIRunResponseBodyReportsCompletedForBufferedJSON(t *testing.T) {
+	payload := `{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":"PONG"},"finish_reason":"stop"}],"usage":{"prompt_tokens":44,"completion_tokens":15,"total_tokens":59}}`
+	stateCh := make(chan string, 1)
+	usageCh := make(chan mlai.FinishUsage, 1)
+	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(payload)), func(state string, usage mlai.FinishUsage) {
+		stateCh <- state
+		usageCh <- usage
+	})
+	_, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+	usage := <-usageCh
+	require.Equal(t, "completed", <-stateCh)
+	require.Equal(t, 59, usage.Tokens)
+	require.Equal(t, 1, usage.Calls)
+}
+
+func TestMLAIRunResponseBodySendsFinishOnceAcrossRepeatedClose(t *testing.T) {
+	closeCalls := 0
+	var mu sync.Mutex
+	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader("data: [DONE]\n\n")), func(string, mlai.FinishUsage) {
+		mu.Lock()
+		closeCalls++
+		mu.Unlock()
+	})
+	require.NoError(t, body.Close())
+	require.NoError(t, body.Close())
+	require.NoError(t, body.Close())
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return closeCalls == 1
+	}, 2*time.Second, 5*time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, 1, closeCalls)
+}
+
+type mlaiFailingClose struct {
+	io.Reader
+}
+
+func (r mlaiFailingClose) Close() error {
+	return errors.New("close failed")
+}
+
+func TestMLAIRunResponseBodyStillFinishesWhenSourceCloseFails(t *testing.T) {
+	state := make(chan string, 1)
+	body := newMLAIRunResponseBody(mlaiFailingClose{Reader: strings.NewReader("data: {\"error\":{\"message\":\"boom\"}}\n\n")}, func(s string, _ mlai.FinishUsage) {
+		state <- s
+	})
+	_, _ = io.ReadAll(body)
+	err := body.Close()
+	require.Error(t, err)
+	require.Equal(t, "error", <-state)
 }

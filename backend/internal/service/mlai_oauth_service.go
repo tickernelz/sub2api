@@ -133,7 +133,10 @@ func (s *MLAIOAuthService) StartLogin(ctx context.Context, proxyID *int64, label
 	if err != nil {
 		return nil, err
 	}
-	client := s.clientFor(baseURL, proxyURL)
+	client, err := s.clientFor(baseURL, proxyURL)
+	if err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(label) == "" {
 		label = mlaiLoginDefaultLabel()
 	}
@@ -218,7 +221,10 @@ func (s *MLAIOAuthService) CompleteLogin(ctx context.Context, loginID, callbackI
 	if len(code) < mlai.MinAuthCodeLen {
 		return nil, infraerrors.New(http.StatusBadRequest, "MLAI_OAUTH_CODE_INVALID", "the authorization code looks incomplete")
 	}
-	client := s.clientFor(baseURL, pending.ProxyURL)
+	client, err := s.clientFor(baseURL, pending.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
 	session, err := client.ExchangeCode(ctx, code, pending.Verifier)
 	if err != nil {
 		return nil, infraerrors.Newf(http.StatusBadGateway, "MLAI_OAUTH_EXCHANGE_FAILED", "%v", err)
@@ -262,13 +268,17 @@ func (s *MLAIOAuthService) BuildCredentials(result *MLOAuthResult, baseURL strin
 	return credentials
 }
 
-func (s *MLAIOAuthService) clientFor(baseURL, proxyURL string) *mlai.Client {
+func (s *MLAIOAuthService) clientFor(baseURL, proxyURL string) (*mlai.Client, error) {
 	base := firstNonEmptyMLAI(baseURL, DefaultMLAIBaseURL)
 	var doer = s.httpClient
-	if _, parsed, err := proxyurl.Parse(proxyURL); err == nil && parsed != nil {
+	_, parsed, err := proxyurl.Parse(proxyURL)
+	if err != nil {
+		return nil, infraerrors.Newf(http.StatusBadRequest, "MLAI_OAUTH_PROXY_INVALID", "%v", err)
+	}
+	if parsed != nil {
 		doer = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(parsed)}}
 	}
-	return mlai.NewClient(doer).WithBaseURL(base)
+	return mlai.NewClient(doer).WithBaseURL(base), nil
 }
 
 func (s *MLAIOAuthService) proxyURL(ctx context.Context, proxyID *int64) (string, error) {

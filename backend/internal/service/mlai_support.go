@@ -180,7 +180,10 @@ func (s *AccountUsageService) getMLAIUsage(ctx context.Context, account *Account
 }
 
 func (s *AccountUsageService) probeMLAIUsage(ctx context.Context, account *Account) (map[string]any, error) {
-	client := account.mlaiClientWithProxy()
+	client, clientErr := account.mlaiClientWithProxy()
+	if clientErr != nil {
+		return nil, clientErr
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, mlaiSettingsTimeout)
 	defer cancel()
 	updates := map[string]any{

@@ -64,12 +64,16 @@ func (a *Account) mlaiClient(doer mlai.Doer) *mlai.Client {
 	return mlai.NewClient(doer).WithBaseURL(a.GetMLAIBaseURL())
 }
 
-func (a *Account) mlaiClientWithProxy() *mlai.Client {
+func (a *Account) mlaiClientWithProxy() (*mlai.Client, error) {
 	client := mlai.NewClient(nil)
 	if a != nil && a.ProxyID != nil && a.Proxy != nil {
-		if _, parsed, err := proxyurl.Parse(a.Proxy.URL()); err == nil && parsed != nil {
+		_, parsed, err := proxyurl.Parse(a.Proxy.URL())
+		if err != nil {
+			return nil, err
+		}
+		if parsed != nil {
 			client = mlai.NewClient(&http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(parsed)}})
 		}
 	}
-	return client.WithBaseURL(a.GetMLAIBaseURL())
+	return client.WithBaseURL(a.GetMLAIBaseURL()), nil
 }
