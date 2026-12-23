@@ -1335,11 +1335,11 @@ export default {
       oauth: {
         mlai: {
           description:
-            'Sign in with the ML.ai PKCE flow. Open the authorization page, approve the laptop device, then paste the callback URL or authorization code.',
+            'Sign in with the ML.ai PKCE flow. Open the authorization page, approve the laptop device, then paste the full callback URL your browser landed on.',
           startButton: 'Login with ML.ai',
           starting: 'Starting authorization...',
           openAuthorization: 'Open the ML.ai authorization page',
-          callbackLabel: 'Callback URL or authorization code',
+          callbackLabel: 'Callback URL',
           callbackPlaceholder: 'https://code.ml.ai/callback?state=...&code=...',
           complete: 'Complete sign-in',
           completing: 'Completing sign-in...',

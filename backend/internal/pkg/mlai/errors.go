@@ -60,10 +60,6 @@ func IsDailyLimit(err error) bool {
 	return code == CodeDailyRunLimit || code == CodeDailyRunUpgrade
 }
 
-func IsTrialLimit(err error) bool {
-	return ErrorCode(err) == CodeTrialHours
-}
-
 func IsSignInRequired(err error) bool {
 	if ErrorCode(err) == CodeSignInRequired {
 		return true

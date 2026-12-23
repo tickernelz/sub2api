@@ -1448,11 +1448,11 @@ export default {
       oauth: {
         mlai: {
           description:
-            '使用 ML.ai PKCE 流程登录：打开授权页面并确认笔记本设备，然后粘贴回调地址或授权码。',
+            '使用 ML.ai PKCE 流程登录：打开授权页面并确认笔记本设备，然后粘贴浏览器跳转后的完整回调地址。',
           startButton: '使用 ML.ai 登录',
           starting: '正在发起授权...',
           openAuthorization: '打开 ML.ai 授权页面',
-          callbackLabel: '回调地址或授权码',
+          callbackLabel: '回调地址',
           callbackPlaceholder: 'https://code.ml.ai/callback?state=...&code=...',
           complete: '完成登录',
           completing: '正在完成登录...',

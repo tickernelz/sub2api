@@ -224,7 +224,6 @@ func TestDailyLimitClassification(t *testing.T) {
 	require.True(t, IsDailyLimit(&Error{Code: CodeDailyRunLimit}))
 	require.True(t, IsDailyLimit(&Error{Code: CodeDailyRunUpgrade}))
 	require.False(t, IsDailyLimit(&Error{Code: CodeTrialHours}))
-	require.True(t, IsTrialLimit(&Error{Code: CodeTrialHours}))
 	require.True(t, IsSignInRequired(&Error{Status: http.StatusUnauthorized}))
 }
 
