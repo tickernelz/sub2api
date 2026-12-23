@@ -217,7 +217,7 @@ func (s *MLAIOAuthService) BuildCredentials(result *MLOAuthResult, baseURL strin
 
 func (s *MLAIOAuthService) clientFor(baseURL, proxyURL string) *mlai.Client {
 	base := firstNonEmptyMLAI(baseURL, DefaultMLAIBaseURL)
-	var doer mlai.Doer = s.httpClient
+	var doer = s.httpClient
 	if strings.TrimSpace(proxyURL) != "" {
 		if parsed, err := url.Parse(strings.TrimSpace(proxyURL)); err == nil && parsed.Host != "" {
 			doer = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(parsed)}}
