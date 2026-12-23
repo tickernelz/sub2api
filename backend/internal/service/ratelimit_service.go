@@ -551,6 +551,9 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 			shouldDisable = true
 		}
 	case 402:
+		if account.IsExperiential() {
+			return s.handleExperientialPaymentRequired(ctx, account, responseBody, upstreamMsg, firstRequestedModel(requestedModel))
+		}
 		// 国产供应商 / OpenCode Zen / Command Code：余额（积分）不足是可恢复状态
 		// （充值/检测恢复后由周期任务自动解除），不能走 handleAuthError 永久置
 		// status=error。改为可恢复的临时停调。
@@ -585,7 +588,7 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 			upstreamMsg,
 			truncateForLog(responseBody, 1024),
 		)
-		shouldDisable = s.handle403(ctx, account, upstreamMsg, responseBody)
+		shouldDisable = s.handle403(ctx, account, upstreamMsg, responseBody, requestedModel...)
 	case 429:
 		s.handle429(ctx, account, headers, responseBody)
 		shouldDisable = false
@@ -1017,7 +1020,7 @@ func buildForbiddenErrorMessage(prefix string, upstreamMsg string, responseBody 
 
 // handle403 处理 403 Forbidden 错误。Cloudflare 1010 是请求/边缘级拦截，
 // 不应将其视为账号级故障；其他真实 403 继续按平台策略处理。
-func (s *RateLimitService) handle403(ctx context.Context, account *Account, upstreamMsg string, responseBody []byte) (shouldDisable bool) {
+func (s *RateLimitService) handle403(ctx context.Context, account *Account, upstreamMsg string, responseBody []byte, requestedModel ...string) (shouldDisable bool) {
 	if isCloudflareBotBlockResponse(responseBody) {
 		slog.Warn(
 			"403_cloudflare_bot_block_skips_account_penalty",
@@ -1026,6 +1029,10 @@ func (s *RateLimitService) handle403(ctx context.Context, account *Account, upst
 			"upstream_message", upstreamMsg,
 		)
 		return false
+	}
+
+	if account.IsExperiential() {
+		return s.handleExperientialForbidden(ctx, account, upstreamMsg, responseBody, firstRequestedModel(requestedModel))
 	}
 
 	if account.Platform == PlatformAntigravity {

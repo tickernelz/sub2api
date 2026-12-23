@@ -128,6 +128,9 @@ var modelRateLimitDiagnosticReasonPrefixes = []string{
 	clineInferenceCapReason,
 	clineFreeModelLimitReason,
 	clineCreditsReason,
+	experientialAccountActionReason,
+	experientialPaymentModelReason,
+	experientialForbiddenModelReason,
 	commandCodeSpendLimitReason,
 	bedrockThrottlingReason,
 }
