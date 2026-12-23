@@ -1448,16 +1448,14 @@ export default {
       oauth: {
         mlai: {
           description:
-            '使用 ML.ai PKCE 流程登录：打开授权页面并确认笔记本设备，然后粘贴浏览器跳转后的完整回调地址。',
+            '使用 ML.ai PKCE 流程登录：打开授权页面并确认笔记本设备，然后复制浏览器跳转后的完整回调地址。浏览器会落到 http://127.0.0.1:<port>/callback?...，该地址会显示无法加载，因为没有进程监听这个端口；这是预期现象，仍然复制地址栏里的完整 URL。',
           startButton: '使用 ML.ai 登录',
           starting: '正在发起授权...',
           openAuthorization: '打开 ML.ai 授权页面',
           callbackLabel: '回调地址',
-          callbackPlaceholder: 'https://code.ml.ai/callback?state=...&code=...',
+          callbackPlaceholder: 'http://127.0.0.1:<port>/callback?state=...&code=...',
           complete: '完成登录',
           completing: '正在完成登录...',
-          stateMismatch: '回调 state 与本次登录会话不匹配，请关闭页面后重新开始。',
-          expired: '本次登录会话已过期，请重新开始登录。',
         },
         meta: {
           description:

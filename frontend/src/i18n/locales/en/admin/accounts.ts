@@ -1335,16 +1335,14 @@ export default {
       oauth: {
         mlai: {
           description:
-            'Sign in with the ML.ai PKCE flow. Open the authorization page, approve the laptop device, then paste the full callback URL your browser landed on.',
+            'Sign in with the ML.ai PKCE flow. Open the authorization page, approve the laptop device, then copy the full callback URL your browser landed on. The browser lands on http://127.0.0.1:<port>/callback?... which fails to load because nothing listens on that port; that is expected, copy the URL from the address bar anyway.',
           startButton: 'Login with ML.ai',
           starting: 'Starting authorization...',
           openAuthorization: 'Open the ML.ai authorization page',
           callbackLabel: 'Callback URL',
-          callbackPlaceholder: 'https://code.ml.ai/callback?state=...&code=...',
+          callbackPlaceholder: 'http://127.0.0.1:<port>/callback?state=...&code=...',
           complete: 'Complete sign-in',
           completing: 'Completing sign-in...',
-          stateMismatch: 'The callback state does not match this login session. Close the page and start again.',
-          expired: 'This sign-in session expired. Start the login again.',
         },
         meta: {
           description:
