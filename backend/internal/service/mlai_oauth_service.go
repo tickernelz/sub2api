@@ -184,7 +184,12 @@ func mlaiReserveCallbackPort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
+	addr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = listener.Close()
+		return 0, errors.New("loopback listener has no tcp address")
+	}
+	port := addr.Port
 	if err := listener.Close(); err != nil {
 		return 0, err
 	}
