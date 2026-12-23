@@ -2,6 +2,9 @@ package mlai
 
 import (
 	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,7 +62,11 @@ func (c *Client) do(ctx context.Context, path string, opts requestOptions) (gjso
 		return gjson.Result{}, fmt.Errorf("mlai: request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	decoded, err := decodeClientBody(resp)
+	if err != nil {
+		return gjson.Result{}, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(decoded, maxBodyBytes))
 	if err != nil {
 		return gjson.Result{}, fmt.Errorf("mlai: read response: %w", err)
 	}
@@ -75,9 +82,35 @@ func (c *Client) do(ctx context.Context, path string, opts requestOptions) (gjso
 	return parsed, nil
 }
 
+func decodeClientBody(resp *http.Response) (io.Reader, error) {
+	encoding := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
+	if encoding == "" || encoding == "identity" {
+		return resp.Body, nil
+	}
+	switch encoding {
+	case "gzip", "x-gzip":
+		reader, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("mlai: decode gzip response: %w", err)
+		}
+		return reader, nil
+	case "deflate":
+		if reader, err := zlib.NewReader(resp.Body); err == nil {
+			return reader, nil
+		}
+		return flate.NewReader(resp.Body), nil
+	default:
+		return nil, fmt.Errorf("mlai: unsupported response encoding %q", encoding)
+	}
+}
+
 func applyClientHeaders(header http.Header) {
-	header.Set("Content-Type", "application/json")
 	header.Set("Accept", "application/json")
+	header.Set("Accept-Encoding", DeviceEncoding)
+	header.Set("Accept-Language", DeviceAcceptLang)
+	header.Set("Content-Type", "application/json")
+	header.Set("Sec-Fetch-Mode", DeviceFetchMode)
+	header.Set("User-Agent", DeviceUserAgent)
 	header.Set("X-MLAI-Client", ClientSurface)
 	header.Set("X-MLAI-Version", ClientVersion)
 	header.Set("X-MLAI-Protocol", ProtocolVersion)

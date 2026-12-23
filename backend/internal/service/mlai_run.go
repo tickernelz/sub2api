@@ -25,6 +25,7 @@ const (
 	mlaiFinishTimeout         = 10 * time.Second
 	mlaiTaskMaxBytes          = 4000
 	mlaiProjectFolderLabel    = "sub2api"
+	mlaiSessionRenewWindow    = 30 * 24 * time.Hour
 	mlaiBudgetPersistInterval = 60 * time.Second
 	mlaiRunJSONBufferMax      = 256 * 1024
 )
@@ -58,19 +59,24 @@ func (s *OpenAIGatewayService) startMLAIRun(ctx context.Context, account *Accoun
 }
 
 func (s *OpenAIGatewayService) startMLAIRunWithClient(ctx context.Context, client *mlai.Client, account *Account, requestedModel, effort, task string) (*mlai.StartResult, error) {
+	project := mlaiProjectID(account)
 	request := mlai.StartRequest{
-		Project:       mlaiProjectID(account),
-		Folder:        mlaiProjectFolderLabel,
+		Project:       project,
+		Folder:        mlaiFolderLabel(account),
 		Model:         requestedModel,
 		Effort:        effort,
 		Mode:          mlai.RunModeApprove,
 		Task:          task,
 		Steps:         mlai.DefaultRunSteps,
-		FolderProject: mlaiProjectID(account),
+		FolderProject: project,
+	}
+	deviceToken, tokenErr := s.mlaiDeviceToken(ctx, client, account)
+	if tokenErr != nil {
+		return nil, tokenErr
 	}
 	var lastErr error
 	for attempt := 0; attempt < mlaiStartAttempts; attempt++ {
-		result, err := client.StartRun(ctx, account.GetMLAIDeviceToken(), request)
+		result, err := client.StartRun(ctx, deviceToken, request)
 		if err == nil {
 			return result, nil
 		}
@@ -144,6 +150,79 @@ func (a *Account) mlaiGatewayHeaders(header http.Header, runToken string, caps m
 		}
 	}
 	mlai.NewClient(nil).ApplyGatewayHeaders(header, runToken, caps, stream)
+}
+
+func mlaiFolderLabel(account *Account) string {
+	if account == nil {
+		return mlaiProjectFolderLabel
+	}
+	name := strings.TrimSpace(account.Name)
+	var cleaned strings.Builder
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			cleaned.WriteRune(r)
+		default:
+			cleaned.WriteRune('-')
+		}
+	}
+	label := strings.Trim(cleaned.String(), "-.")
+	if len(label) > 80 {
+		label = label[:80]
+	}
+	if label == "" {
+		return mlaiProjectFolderLabel
+	}
+	return label
+}
+
+const (
+	mlaiSessionRenewRetryCooldown = 10 * time.Minute
+	mlaiSessionExpiresKey         = "expires_at"
+)
+
+func (s *OpenAIGatewayService) mlaiDeviceToken(ctx context.Context, client *mlai.Client, account *Account) (string, error) {
+	token := ""
+	if account != nil {
+		token = account.GetMLAIDeviceToken()
+	}
+	if token == "" {
+		return "", &mlai.Error{Status: http.StatusUnauthorized, Code: mlai.CodeSignInRequired, Message: "sign in to ML AI Code first"}
+	}
+	if s == nil || client == nil || account == nil {
+		return token, nil
+	}
+	expires := account.GetCredentialAsInt64(mlaiSessionExpiresKey)
+	if expires <= 0 || time.Until(time.UnixMilli(expires)) > mlaiSessionRenewWindow {
+		return token, nil
+	}
+	now := time.Now()
+	if last, ok := s.mlaiSessionRenewAt.Load(account.ID); ok {
+		if at, isTime := last.(time.Time); isTime && now.Sub(at) < mlaiSessionRenewRetryCooldown {
+			return token, nil
+		}
+	}
+	s.mlaiSessionRenewAt.Store(account.ID, now)
+	renewCtx, cancel := context.WithTimeout(ctx, mlaiFinishTimeout)
+	defer cancel()
+	renewed, err := client.RenewSession(renewCtx, token)
+	if err != nil {
+		logger.L().Warn("mlai_session_renew_failed", zap.Int64("account_id", account.ID), zap.Error(err))
+		return token, nil
+	}
+	if renewed == nil || !renewed.Renewed || renewed.Token == "" {
+		return token, nil
+	}
+	credentials := shallowCopyMap(account.Credentials)
+	credentials[mlaiDeviceTokenKey] = renewed.Token
+	if renewed.Expires > 0 {
+		credentials[mlaiSessionExpiresKey] = renewed.Expires
+	}
+	credentials["last_refresh"] = now.UTC().Format(time.RFC3339)
+	if err := persistAccountCredentials(ctx, s.accountRepo, account, credentials); err != nil {
+		logger.L().Warn("mlai_session_renew_persist_failed", zap.Int64("account_id", account.ID), zap.Error(err))
+	}
+	return renewed.Token, nil
 }
 
 func mlaiProjectID(account *Account) string {
@@ -233,20 +312,31 @@ func applyMLAIRunBody(body []byte, run *mlai.StartResult, requestedEffort string
 }
 
 type mlaiRunResponseBody struct {
-	source    io.ReadCloser
-	reader    *bufio.Reader
-	pending   []byte
-	usage     mlai.FinishUsage
-	state     string
-	onClose   func(string, mlai.FinishUsage)
-	once      sync.Once
-	sawError  bool
-	sawStream bool
-	jsonBody  []byte
+	source      io.ReadCloser
+	reader      *bufio.Reader
+	pending     []byte
+	usage       mlai.FinishUsage
+	onClose     func(string, mlai.FinishUsage)
+	once        sync.Once
+	sawError    bool
+	sawTerminal bool
+	sawStream   bool
+	jsonBody    []byte
 }
 
 func newMLAIRunResponseBody(source io.ReadCloser, onClose func(string, mlai.FinishUsage)) *mlaiRunResponseBody {
-	return &mlaiRunResponseBody{source: source, reader: bufio.NewReader(source), onClose: onClose, state: "completed"}
+	return &mlaiRunResponseBody{source: source, reader: bufio.NewReader(source), onClose: onClose}
+}
+
+func (b *mlaiRunResponseBody) finishState() string {
+	switch {
+	case b.sawError:
+		return "error"
+	case b.sawTerminal:
+		return "completed"
+	default:
+		return "stopped"
+	}
 }
 
 func (b *mlaiRunResponseBody) Read(p []byte) (int, error) {
@@ -272,7 +362,7 @@ func (b *mlaiRunResponseBody) Close() error {
 	b.once.Do(func() {
 		b.finalizeBufferedJSON()
 		if b.onClose != nil {
-			b.onClose(b.state, b.usage)
+			b.onClose(b.finishState(), b.usage)
 		}
 	})
 	return b.source.Close()
@@ -295,7 +385,9 @@ func (b *mlaiRunResponseBody) finalizeBufferedJSON() {
 	}
 	if parsed.Get("error").Exists() {
 		b.sawError = true
-		b.state = "error"
+	}
+	if parsed.Get("choices").IsArray() && len(parsed.Get("choices").Array()) > 0 {
+		b.sawTerminal = true
 	}
 }
 
@@ -313,7 +405,11 @@ func (b *mlaiRunResponseBody) observeLine(line []byte) {
 		return
 	}
 	payload = bytes.TrimSpace(payload)
-	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
+	if len(payload) == 0 {
+		return
+	}
+	if bytes.Equal(payload, []byte("[DONE]")) {
+		b.sawTerminal = true
 		return
 	}
 	parsed := gjson.ParseBytes(payload)
@@ -329,7 +425,11 @@ func (b *mlaiRunResponseBody) observeLine(line []byte) {
 	}
 	if parsed.Get("error").Exists() || parsed.Get("type").String() == "error" {
 		b.sawError = true
-		b.state = "error"
+	}
+	for _, choice := range parsed.Get("choices").Array() {
+		if choice.Get("finish_reason").String() != "" {
+			b.sawTerminal = true
+		}
 	}
 }
 
@@ -343,9 +443,6 @@ func (s *OpenAIGatewayService) finishMLAIRunWithClient(account *Account, client 
 	}
 	if strings.TrimSpace(state) == "" {
 		state = "completed"
-	}
-	if usage.EndReason == "" && state != "completed" {
-		usage.EndReason = state
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), mlaiFinishTimeout)
 	defer cancel()
