@@ -353,11 +353,13 @@ func (s *AccountTestService) testMLAIAccountConnection(c *gin.Context, account *
 	}
 	gatewayURL, err := mlai.ChatCompletionsURL(run.Gateway)
 	if err != nil {
+		s.openaiGatewayService.finishMLAIRun(account, run, "error", mlai.FinishUsage{})
 		return s.sendErrorAndEnd(c, err.Error())
 	}
 	adapted := applyMLAIRunBody(body, run, "")
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, gatewayURL, strings.NewReader(string(adapted)))
 	if err != nil {
+		s.openaiGatewayService.finishMLAIRun(account, run, "error", mlai.FinishUsage{})
 		return s.sendErrorAndEnd(c, "Failed to create ML.ai gateway request")
 	}
 	mlai.NewClient(nil).ApplyGatewayHeaders(req.Header, run.Token, run.Caps, true)

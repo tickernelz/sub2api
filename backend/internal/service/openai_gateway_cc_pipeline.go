@@ -242,11 +242,18 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 		return nil, err
 	}
 	var mlaiRun *mlai.StartResult
+	mlaiRunHandedOff := false
 	if account.IsMLAI() {
 		run, startErr := s.startMLAIGatewayRun(ctx, account, body)
 		if startErr != nil {
 			return nil, startErr
 		}
+		mlaiRun = run
+		defer func() {
+			if !mlaiRunHandedOff {
+				go s.finishMLAIRun(account, run, "error", mlai.FinishUsage{})
+			}
+		}()
 		gatewayURL, urlErr := mlai.ChatCompletionsURL(run.Gateway)
 		if urlErr != nil {
 			return nil, urlErr
@@ -254,7 +261,6 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 		body = applyMLAIRunBody(body, run, "")
 		bearerToken = run.Token
 		targetURL = gatewayURL
-		mlaiRun = run
 	}
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(body))
@@ -321,6 +327,7 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	}
 	if mlaiRun != nil {
 		s.applyMLAIRunResponse(account, mlaiRun, resp)
+		mlaiRunHandedOff = true
 	}
 	return resp, nil
 }

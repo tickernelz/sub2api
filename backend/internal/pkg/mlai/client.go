@@ -13,6 +13,10 @@ const (
 	ClientVersion      = "0.3.66"
 	ProtocolVersion    = "1"
 	EngineUserAgent    = "mlai-engine/1 (+https://ml.ai)"
+	DeviceUserAgent    = "node"
+	DeviceAcceptLang   = "*"
+	DeviceFetchMode    = "cors"
+	DeviceEncoding     = "gzip, deflate"
 	defaultHTTPTimeout = 45 * time.Second
 	maxBodyBytes       = 1 << 20
 )

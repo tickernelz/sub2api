@@ -91,17 +91,6 @@ func normalizeRunSteps(steps int) int {
 	return steps
 }
 
-func truncateTitle(task string) string {
-	title := strings.Join(strings.Fields(strings.TrimSpace(task)), " ")
-	if len(title) > 80 {
-		title = strings.TrimSpace(title[:80])
-	}
-	if title == "" {
-		return "Laptop Task"
-	}
-	return title
-}
-
 func normalizeRunMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case RunModePlan:
@@ -155,7 +144,7 @@ func (c *Client) StartRun(ctx context.Context, deviceToken string, req StartRequ
 		"project":       project,
 		"folder":        folder,
 		"folderProject": firstNonEmpty(req.FolderProject, project),
-		"title":         truncateTitle(req.Task),
+		"title":         RunTitleFromTask(req.Task),
 		"run":           run,
 	}
 	if retryKey := strings.TrimSpace(req.RetryKey); retryKey != "" {
@@ -209,13 +198,33 @@ type FinishUsage struct {
 	Tokens    int    `json:"tokens"`
 	Calls     int    `json:"calls"`
 	EndReason string `json:"endReason,omitempty"`
+	ErrorCode string `json:"errorCode,omitempty"`
+}
+
+func FinishStates() []string {
+	return []string{"completed", "limited", "error", "stopped", "interrupted"}
+}
+
+func normalizeFinishUsage(state string, usage FinishUsage) FinishUsage {
+	if usage.EndReason == "" {
+		for _, allowed := range FinishStates() {
+			if allowed == state {
+				usage.EndReason = state
+				break
+			}
+		}
+	}
+	if state == "error" && usage.ErrorCode == "" {
+		usage.ErrorCode = "run_error"
+	}
+	return usage
 }
 
 func (c *Client) FinishRun(ctx context.Context, runToken, state string, usage FinishUsage) error {
 	payload := map[string]any{
 		"action": "finish",
 		"state":  state,
-		"usage":  usage,
+		"usage":  normalizeFinishUsage(state, usage),
 	}
 	_, err := c.do(ctx, laptopPath, requestOptions{
 		action:        "finish",
@@ -245,8 +254,9 @@ func (c *Client) Whoami(ctx context.Context, deviceToken string) (gjson.Result, 
 }
 
 type RenewResult struct {
-	Renewed bool  `json:"renewed"`
-	Expires int64 `json:"expires"`
+	Renewed bool   `json:"renewed"`
+	Token   string `json:"token"`
+	Expires int64  `json:"expires"`
 }
 
 func (c *Client) RenewSession(ctx context.Context, deviceToken string) (*RenewResult, error) {
@@ -259,10 +269,15 @@ func (c *Client) RenewSession(ctx context.Context, deviceToken string) (*RenewRe
 	if err != nil {
 		return nil, err
 	}
-	return &RenewResult{
+	renewed := &RenewResult{
 		Renewed: result.Get("renewed").Bool(),
+		Token:   strings.TrimSpace(result.Get("token").String()),
 		Expires: result.Get("expires").Int(),
-	}, nil
+	}
+	if renewed.Renewed && !strings.HasPrefix(renewed.Token, "mlaid_") {
+		return nil, &Error{Status: http.StatusBadGateway, Code: "renew_missing_token", Message: "renew response has no device token"}
+	}
+	return renewed, nil
 }
 
 func stringMap(value gjson.Result) map[string]string {

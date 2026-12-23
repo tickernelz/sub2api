@@ -4,6 +4,7 @@ package mlai
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -41,6 +42,10 @@ func TestClientHeadersOnCapabilities(t *testing.T) {
 	require.Equal(t, "laptop", seen.Get("X-MLAI-Client"))
 	require.Equal(t, ClientVersion, seen.Get("X-MLAI-Version"))
 	require.Equal(t, "1", seen.Get("X-MLAI-Protocol"))
+	require.Equal(t, DeviceUserAgent, seen.Get("User-Agent"))
+	require.Equal(t, DeviceAcceptLang, seen.Get("Accept-Language"))
+	require.Equal(t, DeviceFetchMode, seen.Get("Sec-Fetch-Mode"))
+	require.Equal(t, "application/json", seen.Get("Accept"))
 	require.Empty(t, seen.Get("Authorization"))
 	require.Equal(t, "pixis-opus", caps.DefaultModel)
 	require.Len(t, caps.Models, 1)
@@ -73,7 +78,7 @@ func TestStartRunPayloadMatchesClientContract(t *testing.T) {
 	require.Equal(t, "start", body["action"])
 	require.Equal(t, float64(2), body["names"])
 	require.Equal(t, "18f3ff40-b926-4b02-bfef-782df9a7e2fc", body["folderProject"])
-	require.Equal(t, "Reply with the single word PONG.", body["title"])
+	require.Equal(t, "Reply Single Word PONG", body["title"])
 	run := body["run"].(map[string]any)
 	require.Equal(t, "approve", run["mode"])
 	require.Equal(t, "pixis", run["model"])
@@ -268,4 +273,111 @@ func TestFetchBillingMapsUnauthorized(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, IsSignInRequired(err))
 	require.Equal(t, http.StatusUnauthorized, StatusCode(err))
+}
+
+func TestClientDeviceHeadersMatchNodeWire(t *testing.T) {
+	var seen http.Header
+	client := NewClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		seen = req.Header.Clone()
+		return jsonResponse(http.StatusOK, `{"ok":true}`), nil
+	}))
+	_, err := client.Whoami(context.Background(), "mlaid_device")
+	require.NoError(t, err)
+	require.Equal(t, "node", seen.Get("User-Agent"))
+	require.Equal(t, "*", seen.Get("Accept-Language"))
+	require.Equal(t, "cors", seen.Get("Sec-Fetch-Mode"))
+	require.Equal(t, "application/json", seen.Get("Accept"))
+	require.Equal(t, DeviceEncoding, seen.Get("Accept-Encoding"))
+	require.Equal(t, "Bearer mlaid_device", seen.Get("Authorization"))
+}
+
+func TestClientDecodesGzippedDeviceResponse(t *testing.T) {
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	_, err := writer.Write([]byte(`{"owner":"o1","email":"a@b.c"}`))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	client := NewClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}, "Content-Encoding": []string{"gzip"}},
+			Body:       io.NopCloser(bytes.NewReader(compressed.Bytes())),
+		}, nil
+	}))
+	result, err := client.Whoami(context.Background(), "mlaid_device")
+	require.NoError(t, err)
+	require.Equal(t, "o1", result.Get("owner").String())
+}
+
+func TestFinishRunSetsEndReasonAndErrorCode(t *testing.T) {
+	var body map[string]any
+	client := NewClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(req.Body)
+		body = map[string]any{}
+		require.NoError(t, json.Unmarshal(raw, &body))
+		return jsonResponse(http.StatusOK, `{"ok":true,"finished":true}`), nil
+	}))
+	require.NoError(t, client.FinishRun(context.Background(), "mlrun_abc", "stopped", FinishUsage{Tokens: 12, Calls: 1}))
+	require.Equal(t, "stopped", body["state"])
+	usage := body["usage"].(map[string]any)
+	require.Equal(t, "stopped", usage["endReason"])
+	require.NotContains(t, usage, "errorCode")
+
+	require.NoError(t, client.FinishRun(context.Background(), "mlrun_abc", "error", FinishUsage{}))
+	usage = body["usage"].(map[string]any)
+	require.Equal(t, "error", usage["endReason"])
+	require.Equal(t, "run_error", usage["errorCode"])
+
+	require.NoError(t, client.FinishRun(context.Background(), "mlrun_abc", "completed", FinishUsage{Tokens: 3, Calls: 1, EndReason: "completed"}))
+	usage = body["usage"].(map[string]any)
+	require.Equal(t, "completed", usage["endReason"])
+}
+
+func TestRenewSessionParsesRotatedToken(t *testing.T) {
+	var body map[string]any
+	var seenURL string
+	client := NewClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		seenURL = req.URL.String()
+		raw, _ := io.ReadAll(req.Body)
+		body = map[string]any{}
+		require.NoError(t, json.Unmarshal(raw, &body))
+		return jsonResponse(http.StatusOK, `{"renewed":true,"token":"mlaid_fresh","expires":1799000000000}`), nil
+	}))
+	result, err := client.RenewSession(context.Background(), "mlaid_old")
+	require.NoError(t, err)
+	require.Equal(t, "https://code.ml.ai/api/clients", seenURL)
+	require.Equal(t, "renew", body["action"])
+	require.True(t, result.Renewed)
+	require.Equal(t, "mlaid_fresh", result.Token)
+	require.Equal(t, int64(1799000000000), result.Expires)
+}
+
+func TestRenewSessionRejectsNonDeviceToken(t *testing.T) {
+	client := NewClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, `{"renewed":true,"token":"mlrun_not_device"}`), nil
+	}))
+	_, err := client.RenewSession(context.Background(), "mlaid_old")
+	require.Error(t, err)
+	require.Equal(t, "renew_missing_token", ErrorCode(err))
+}
+
+func TestRunTitleMatchesClientVectors(t *testing.T) {
+	cases := map[string]string{
+		"Reply with the single word PONG.":                              "Reply Single Word PONG",
+		"fix the login bug in sub2api":                                  "Fix Login Bug Sub2api",
+		"How does the token refresh work?":                              "Token Refresh Work",
+		"please do not change anything; explain the flow":               "Explain Flow",
+		"Check /home/zhafron/sub2api with api_key=sk-abc123 and report": "Check Report",
+		"hello": "Laptop Task",
+		"refactor(auth): rotate the device token": "Refactor Auth Rotate Device Token",
+		"deploy mlai provider to production":      "Deploy Mlai Provider Production",
+		"Apakah ini boleh dipakai?":               "Apakah Ini Boleh Dipakai",
+		"cek kenapa login gagal terus":            "Cek Kenapa Login Gagal Terus",
+		"fix it":                                  "Fix Task",
+		"check this":                              "Check Review",
+		"add tests":                               "Add Tests",
+	}
+	for task, want := range cases {
+		require.Equal(t, want, RunTitleFromTask(task), task)
+	}
 }

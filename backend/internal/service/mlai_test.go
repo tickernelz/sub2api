@@ -6,14 +6,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/mlai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -245,4 +248,247 @@ func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 
 		require.Equal(t, 59, result.Usage.InputTokens+result.Usage.OutputTokens)
 	}
+}
+
+type mlaiSequenceUpstream struct {
+	mu        sync.Mutex
+	requests  []*http.Request
+	bodies    [][]byte
+	responses []*http.Response
+	finishCh  chan *http.Request
+}
+
+func (u *mlaiSequenceUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	var body []byte
+	if req != nil && req.Body != nil {
+		body, _ = io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.requests = append(u.requests, req)
+	u.bodies = append(u.bodies, body)
+	if strings.Contains(string(body), `"action":"finish"`) {
+		if u.finishCh != nil {
+			select {
+			case u.finishCh <- req:
+			default:
+			}
+		}
+		return mlaiJSONResponse(http.StatusOK, `{"ok":true,"finished":true}`), nil
+	}
+	if len(u.responses) > 0 {
+		resp := u.responses[0]
+		u.responses = u.responses[1:]
+		return resp, nil
+	}
+	return nil, errors.New("upstream transport down")
+}
+
+func (u *mlaiSequenceUpstream) DoWithTLS(req *http.Request, proxyURL string, accountID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return u.Do(req, proxyURL, accountID, concurrency)
+}
+
+func (u *mlaiSequenceUpstream) finishRequests() []*http.Request {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([]*http.Request, 0, 1)
+	for index, req := range u.requests {
+		if strings.Contains(string(u.bodies[index]), `"action":"finish"`) {
+			out = append(out, req)
+		}
+	}
+	return out
+}
+
+func TestMLAIRunFinishesWhenChatTransportFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	finishCh := make(chan *http.Request, 1)
+	upstream := &mlaiSequenceUpstream{
+		finishCh: finishCh,
+		responses: []*http.Response{
+			mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","expires":1798080616358,"budget":10,"accountTokensLeft":9,"gateway":"https://code.ml.ai/api/model/v1","model":{"id":"mlai-code"},"caps":{"efforts":["low"],"stream":true,"reasoningField":true,"headers":{}},"harness":"mlai"}`),
+		},
+	}
+	account := &Account{
+		ID:          201,
+		Name:        "mlai-transport",
+		Platform:    PlatformMLAI,
+		Type:        AccountTypeOAuth,
+		Status:      StatusActive,
+		Schedulable: true,
+		Concurrency: 1,
+		Credentials: map[string]any{"access_token": "mlaid_device"},
+	}
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	body := []byte(`{"model":"pixis-opus","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	_, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
+	require.Error(t, err)
+
+	require.Eventually(t, func() bool { return len(upstream.finishRequests()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	finishReq := upstream.finishRequests()[0]
+	require.Equal(t, "Bearer mlrun_abc", finishReq.Header.Get("Authorization"))
+}
+
+func TestMLAIRunStopsRunWhenGatewayURLInvalid(t *testing.T) {
+	finishCh := make(chan *http.Request, 1)
+	upstream := &mlaiSequenceUpstream{
+		finishCh: finishCh,
+		responses: []*http.Response{
+			mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","gateway":"http://insecure.example/v1","caps":{"efforts":["low"],"headers":{}}}`),
+		},
+	}
+	account := &Account{ID: 202, Name: "mlai-badgw", Platform: PlatformMLAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1, Credentials: map[string]any{"access_token": "mlaid_device"}}
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	body := []byte(`{"model":"pixis-opus","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	_, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
+	require.Error(t, err)
+	require.Eventually(t, func() bool { return len(upstream.finishRequests()) == 1 }, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestMLAIRunResponseBodyReportsStoppedWhenStreamBreaks(t *testing.T) {
+	var state string
+	var usage mlai.FinishUsage
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"PO\"}}],\"model\":\"pixis\"}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"NG\"}}],\"model\":\"pixis\"}\n"
+	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(stream)), func(s string, u mlai.FinishUsage) {
+		state = s
+		usage = u
+	})
+	_, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+	require.Equal(t, "stopped", state)
+	require.Equal(t, 0, usage.Tokens)
+}
+
+func TestMLAIRunResponseBodyReportsErrorOnErrorChunk(t *testing.T) {
+	var state string
+	stream := "data: {\"error\":{\"message\":\"model unavailable\"}}\n\n"
+	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(stream)), func(s string, _ mlai.FinishUsage) {
+		state = s
+	})
+	_, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+	require.Equal(t, "error", state)
+}
+
+func TestMLAIRunResponseBodyCompletesOnFinishReason(t *testing.T) {
+	var state string
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"PONG\"},\"finish_reason\":\"stop\"}],\"model\":\"pixis\"}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":59}}\n\ndata: [DONE]\n\n"
+	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader(stream)), func(s string, _ mlai.FinishUsage) {
+		state = s
+	})
+	_, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+	require.Equal(t, "completed", state)
+}
+
+type mlaiCredentialRepo struct {
+	AccountRepository
+	updated map[string]any
+}
+
+func (r *mlaiCredentialRepo) UpdateCredentials(_ context.Context, _ int64, credentials map[string]any) error {
+	r.updated = credentials
+	return nil
+}
+
+func TestMLAIRunRenewsExpiringSessionBeforeStart(t *testing.T) {
+	expiring := time.Now().Add(2 * time.Hour).UnixMilli()
+	account := &Account{
+		ID:          203,
+		Name:        "mlai-renew",
+		Platform:    PlatformMLAI,
+		Type:        AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "mlaid_old", "expires_at": expiring},
+	}
+	var renewCalls int
+	var startAuth string
+	var renewAuth string
+	client := mlai.NewClient(mlaiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		switch req.URL.Path {
+		case "/api/clients":
+			renewCalls++
+			renewAuth = req.Header.Get("Authorization")
+			return mlaiJSONResponse(http.StatusOK, `{"renewed":true,"token":"mlaid_fresh","expires":1799000000000}`), nil
+		case "/api/laptop":
+			startAuth = req.Header.Get("Authorization")
+			require.Contains(t, string(raw), `"action":"start"`)
+			return mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","gateway":"https://code.ml.ai/api/model/v1","caps":{"efforts":["low"],"headers":{}}}`), nil
+		default:
+			return mlaiJSONResponse(http.StatusNotFound, `{}`), nil
+		}
+	}))
+	repo := &mlaiCredentialRepo{}
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), accountRepo: repo}
+	run, err := svc.startMLAIRunWithClient(context.Background(), client, account, "pixis", "low", "Reply PONG")
+	require.NoError(t, err)
+	require.Equal(t, "mlrun_abc", run.Token)
+	require.Equal(t, 1, renewCalls)
+	require.Equal(t, "Bearer mlaid_old", renewAuth)
+	require.Equal(t, "Bearer mlaid_fresh", startAuth)
+	require.Equal(t, "mlaid_fresh", repo.updated["access_token"])
+	require.Equal(t, int64(1799000000000), repo.updated["expires_at"])
+	require.NotEmpty(t, repo.updated["last_refresh"])
+	require.Equal(t, "mlaid_fresh", account.GetMLAIDeviceToken())
+}
+
+func TestMLAIRunSkipsRenewForFreshSession(t *testing.T) {
+	account := &Account{
+		ID:          204,
+		Name:        "mlai-fresh",
+		Platform:    PlatformMLAI,
+		Type:        AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "mlaid_old", "expires_at": time.Now().Add(90 * 24 * time.Hour).UnixMilli()},
+	}
+	renewCalls := 0
+	client := mlai.NewClient(mlaiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/clients" {
+			renewCalls++
+			return mlaiJSONResponse(http.StatusOK, `{"renewed":true,"token":"mlaid_fresh"}`), nil
+		}
+		return mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","gateway":"https://code.ml.ai/api/model/v1","caps":{"efforts":["low"],"headers":{}}}`), nil
+	}))
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig()}
+	_, err := svc.startMLAIRunWithClient(context.Background(), client, account, "pixis", "low", "Reply PONG")
+	require.NoError(t, err)
+	require.Equal(t, 0, renewCalls)
+}
+
+func TestMLAIRunUsesAccountFolderAndClientTitle(t *testing.T) {
+	account := &Account{
+		ID:          205,
+		Name:        "mlai prod/eu #1",
+		Platform:    PlatformMLAI,
+		Type:        AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "mlaid_device"},
+	}
+	var startBody map[string]any
+	client := mlai.NewClient(mlaiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(req.Body)
+		require.NoError(t, json.Unmarshal(raw, &startBody))
+		return mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","gateway":"https://code.ml.ai/api/model/v1","caps":{"efforts":["low"],"headers":{}}}`), nil
+	}))
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig()}
+	_, err := svc.startMLAIRunWithClient(context.Background(), client, account, "pixis", "low", "fix the login bug in sub2api")
+	require.NoError(t, err)
+	require.Equal(t, "mlai-prod-eu--1", startBody["folder"])
+	require.Equal(t, "Fix Login Bug Sub2api", startBody["title"])
+	require.Equal(t, startBody["project"], startBody["folderProject"])
+	require.NotEqual(t, "sub2api", startBody["folder"])
 }
