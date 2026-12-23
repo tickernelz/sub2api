@@ -374,18 +374,14 @@ func (b *mlaiRunResponseBody) Read(p []byte) (int, error) {
 }
 
 func (b *mlaiRunResponseBody) Close() error {
-	state := b.finishState()
-	usage := b.usage
+	err := b.source.Close()
 	b.once.Do(func() {
 		b.finalizeBufferedJSON()
+		if b.onClose != nil {
+			go b.onClose(b.finishState(), b.usage)
+		}
 	})
-	if err := b.source.Close(); err != nil {
-		return err
-	}
-	if b.onClose != nil {
-		go b.onClose(state, usage)
-	}
-	return nil
+	return err
 }
 
 func (b *mlaiRunResponseBody) finalizeBufferedJSON() {
@@ -480,7 +476,7 @@ func (s *OpenAIGatewayService) applyMLAIRunResponse(account *Account, run *mlai.
 		return
 	}
 	resp.Body = newMLAIRunResponseBody(resp.Body, func(state string, usage mlai.FinishUsage) {
-		go s.finishMLAIRun(account, run, state, usage)
+		s.finishMLAIRun(account, run, state, usage)
 	})
 }
 

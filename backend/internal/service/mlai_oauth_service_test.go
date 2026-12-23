@@ -83,3 +83,37 @@ func TestMLAIOAuthCompleteLoginRejectsStateMismatchAndExpiredSession(t *testing.
 	require.Contains(t, err.Error(), "MLAI_OAUTH_LOGIN_NOT_FOUND")
 	require.Equal(t, 0, exchanges)
 }
+
+func TestMLAIOAuthStartLoginRejectsInvalidProxy(t *testing.T) {
+	svc := NewMLAIOAuthService(nil)
+	proxyID := int64(9)
+	svc.proxyRepo = nil
+	_, err := svc.StartLogin(context.Background(), &proxyID, "lab-1", "https://code.ml.ai")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "MLAI_OAUTH_PROXY_NOT_AVAILABLE")
+}
+
+type mlaiProxyRepoStub struct {
+	ProxyRepository
+	proxy *Proxy
+}
+
+func (r mlaiProxyRepoStub) GetByID(_ context.Context, _ int64) (*Proxy, error) {
+	return r.proxy, nil
+}
+
+func TestMLAIOAuthStartLoginRejectsUnparsableProxyURL(t *testing.T) {
+	svc := NewMLAIOAuthService(mlaiProxyRepoStub{proxy: &Proxy{ID: 9, Protocol: "ftp", Host: "proxy.invalid", Port: 1}})
+	proxyID := int64(9)
+	_, err := svc.StartLogin(context.Background(), &proxyID, "lab-1", "https://code.ml.ai")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "MLAI_OAUTH_PROXY_INVALID")
+}
+
+func TestMLAIClientWithProxyRejectsInvalidProxyURL(t *testing.T) {
+	proxyID := int64(9)
+	account := &Account{ID: 300, Platform: PlatformMLAI, ProxyID: &proxyID, Proxy: &Proxy{ID: 9, Protocol: "ftp", Host: "proxy.invalid", Port: 1}}
+	client, err := account.mlaiClientWithProxy()
+	require.Error(t, err)
+	require.Nil(t, client)
+}
