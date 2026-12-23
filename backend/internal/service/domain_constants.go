@@ -57,6 +57,7 @@ const (
 	PlatformMeta        = domain.PlatformMeta
 	// PlatformExperiential 是 Experiential Labs 聚合网关（多协议 API Key 供应商）。
 	PlatformExperiential = domain.PlatformExperiential
+	PlatformMLAI         = domain.PlatformMLAI
 	PlatformComposite    = domain.PlatformComposite
 	// PlatformKiro is retained for unsupported-platform threshold tests and legacy
 	// account rows. Scheduling-threshold evaluation never pauses kiro accounts.

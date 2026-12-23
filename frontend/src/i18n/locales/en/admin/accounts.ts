@@ -179,6 +179,18 @@ export default {
         activeSampled: 'Queried',
         queryTooltip: 'Read credits, key spend and rate limits from Experiential Labs /api',
       },
+      mlaiUsage: {
+        plan: 'Plan',
+        trial: 'Trial',
+        unlimited: 'Unlimited',
+        runsToday: 'Runs today',
+        credits: 'Credits',
+        frontier: 'Frontier {balance} bal / {spent} spent',
+        periodEnd: 'Period ends {date}',
+        noSample: 'No plan snapshot yet — press Query, or let the gateway send one run',
+        activeSampled: 'Queried',
+        queryTooltip: 'Read the current ML.ai plan, credits and run usage from the billing endpoint',
+      },
       metaUsage: {
         noSample: 'No usage sampled yet — press Query, or wait for the next streamed response',
         tier: 'Subscription tier',
@@ -1321,6 +1333,19 @@ export default {
       },
       // OAuth flow
       oauth: {
+        mlai: {
+          description:
+            'Sign in with the ML.ai PKCE flow. Open the authorization page, approve the laptop device, then paste the callback URL or authorization code.',
+          startButton: 'Login with ML.ai',
+          starting: 'Starting authorization...',
+          openAuthorization: 'Open the ML.ai authorization page',
+          callbackLabel: 'Callback URL or authorization code',
+          callbackPlaceholder: 'https://code.ml.ai/callback?state=...&code=...',
+          complete: 'Complete sign-in',
+          completing: 'Completing sign-in...',
+          stateMismatch: 'The callback state does not match this login session. Close the page and start again.',
+          expired: 'This sign-in session expired. Start the login again.',
+        },
         meta: {
           description:
             'Sign in with the Meta Muse device-code flow. Click the button, then enter the verification code on the Meta page; no token copy-paste needed.',

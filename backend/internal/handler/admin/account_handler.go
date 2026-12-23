@@ -2906,6 +2906,14 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 			models = append(models, claude.Model{ID: id, Type: "model", DisplayName: id})
 		}
 		response.Success(c, models)
+	case account.IsMLAI():
+		if h.accountTestService != nil {
+			if caps, fetchErr := h.accountTestService.MLAIFetchCapabilities(ctx, account); fetchErr == nil && caps != nil {
+				response.Success(c, service.MLAIModelOptions(account, caps))
+				return
+			}
+		}
+		response.Success(c, service.MLAIModelOptions(account, nil))
 	case account.IsMeta():
 		if h.accountTestService != nil {
 			if models, fetchErr := h.accountTestService.FetchMetaAccountModels(ctx, account); fetchErr == nil && len(models) > 0 {

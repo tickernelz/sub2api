@@ -408,6 +408,18 @@ export default {
         activeSampled: '已查询',
         queryTooltip: '从 Experiential Labs 的 /api 读取信用额度、密钥消费与速率限制',
       },
+      mlaiUsage: {
+        plan: '套餐',
+        trial: '试用',
+        unlimited: '无限',
+        runsToday: '今日运行',
+        credits: '额度',
+        frontier: 'Frontier 余额 {balance} / 已用 {spent}',
+        periodEnd: '周期结束 {date}',
+        noSample: '暂无套餐快照 — 点击查询，或等待网关发起一次运行',
+        activeSampled: '已查询',
+        queryTooltip: '从账单接口读取当前 ML.ai 套餐、额度和运行用量',
+      },
       metaUsage: {
         noSample: '暂无用量采样 — 点击查询，或等待下一次流式响应',
         tier: '订阅等级',
@@ -1434,6 +1446,19 @@ export default {
       },
       // OAuth flow
       oauth: {
+        mlai: {
+          description:
+            '使用 ML.ai PKCE 流程登录：打开授权页面并确认笔记本设备，然后粘贴回调地址或授权码。',
+          startButton: '使用 ML.ai 登录',
+          starting: '正在发起授权...',
+          openAuthorization: '打开 ML.ai 授权页面',
+          callbackLabel: '回调地址或授权码',
+          callbackPlaceholder: 'https://code.ml.ai/callback?state=...&code=...',
+          complete: '完成登录',
+          completing: '正在完成登录...',
+          stateMismatch: '回调 state 与本次登录会话不匹配，请关闭页面后重新开始。',
+          expired: '本次登录会话已过期，请重新开始登录。',
+        },
         meta: {
           description:
             '使用 Meta Muse 设备码（OAuth）登录：点击按钮后在 Meta 页面输入验证码即可，无需手动复制 token。',

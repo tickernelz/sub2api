@@ -903,7 +903,7 @@
       </div>
 
       <div
-        v-if="(account.platform === 'openai' || account.platform === 'grok' || account.platform === 'meta') && account.type === 'oauth'"
+        v-if="(account.platform === 'openai' || account.platform === 'grok' || account.platform === 'meta' || account.platform === 'mlai') && account.type === 'oauth'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
         :data-testid="account.platform === 'grok' ? 'grok-model-settings' : undefined"
       >
@@ -5522,7 +5522,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     editBaseUrl.value = platformDefaultUrl
 
     if (
-      ((newAccount.platform === 'openai' || newAccount.platform === 'grok' || newAccount.platform === 'meta') ||
+      ((newAccount.platform === 'openai' || newAccount.platform === 'grok' || newAccount.platform === 'meta' || newAccount.platform === 'mlai') ||
         (newAccount.platform === 'anthropic' && (newAccount.type === 'oauth' || newAccount.type === 'setup-token'))) &&
       newAccount.credentials
     ) {
@@ -6523,7 +6523,7 @@ const handleSubmit = async () => {
       updatePayload.credentials = newCredentials
     }
 
-    if ((props.account.platform === 'openai' || props.account.platform === 'grok' || props.account.platform === 'meta') && props.account.type === 'oauth') {
+    if ((props.account.platform === 'openai' || props.account.platform === 'grok' || props.account.platform === 'meta' || props.account.platform === 'mlai') && props.account.type === 'oauth') {
       const currentCredentials = isSparkShadow.value
         ? {}
         : (updatePayload.credentials as Record<string, unknown>) ||

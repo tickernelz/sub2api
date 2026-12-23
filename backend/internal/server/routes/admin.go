@@ -63,6 +63,7 @@ func RegisterAdminRoutes(
 		// Grok OAuth
 		registerGrokOAuthRoutes(admin, h)
 
+		registerMLAIOAuthRoutes(admin, h)
 		registerMetaOAuthRoutes(admin, h)
 
 		// 国产供应商（kimi/zhipu/deepseek）额度与余额
@@ -510,6 +511,15 @@ func registerGrokOAuthRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		grok.GET("/accounts/:id/quota", h.Admin.GrokOAuth.QueryQuota)
 		grok.POST("/accounts/:id/reset-quota", h.Admin.GrokOAuth.ResetQuota)
 		grok.GET("/runtime-sanity", h.Admin.GrokOAuth.RuntimeSanity)
+	}
+}
+
+func registerMLAIOAuthRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	mlaiGroup := admin.Group("/mlai")
+	{
+		mlaiGroup.POST("/oauth/login/start", h.Admin.MLAIOAuth.StartLogin)
+		mlaiGroup.POST("/oauth/login/complete", h.Admin.MLAIOAuth.CompleteLogin)
+		mlaiGroup.GET("/accounts/:id/session", h.Admin.MLAIOAuth.RefreshAccount)
 	}
 }
 

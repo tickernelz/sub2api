@@ -1343,6 +1343,7 @@ function generateRoutedCodexFiles(
     ollama_cloud: 'Ollama Cloud',
     meta: 'Meta Muse',
     experiential: 'Experiential Labs',
+    mlai: 'ML.ai',
     composite: 'Composite'
   }
   const label = labels[platform]

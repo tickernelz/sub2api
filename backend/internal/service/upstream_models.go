@@ -835,6 +835,14 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 		return models, nil, nil, err
 	}
 
+	if account.IsMLAI() {
+		models, body, mlaiErr := s.fetchMLAIUpstreamModels(ctx, account)
+		if mlaiErr != nil {
+			return nil, nil, nil, mlaiErr
+		}
+		return models, body, nil, nil
+	}
+
 	req, err := s.buildUpstreamModelsRequest(ctx, account)
 	if err != nil {
 		return nil, nil, nil, err

@@ -354,6 +354,31 @@
           }
         ]
       }
+    },
+    {
+      "id": "mlai",
+      "display_name": "ML.ai",
+      "gateway": "openai",
+      "cn_provider": false,
+      "multi_protocol": {
+        "default_mode": "payg",
+        "default_api_protocol": "chat_completions",
+        "routing": "by_model",
+        "modes": [
+          {
+            "mode": "payg",
+            "base_urls": {
+              "chat_completions": "https://code.ml.ai"
+            },
+            "protocol_rules": [
+              {
+                "pattern": "*",
+                "protocol": "chat_completions"
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "composite_precedence": [
@@ -372,6 +397,7 @@
     "cline",
     "ollama_cloud",
     "meta",
-    "experiential"
+    "experiential",
+    "mlai"
   ]
 }

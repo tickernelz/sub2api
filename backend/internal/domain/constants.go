@@ -44,6 +44,7 @@ const (
 	// PlatformExperiential 是 Experiential Labs 聚合网关：OpenAI / Anthropic 兼容推理，
 	// 另有原生 Gemini 与 images API；作为多协议 API Key 供应商接入。
 	PlatformExperiential = "experiential"
+	PlatformMLAI         = "mlai"
 	PlatformComposite    = "composite"
 )
 

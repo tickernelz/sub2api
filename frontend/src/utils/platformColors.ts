@@ -25,6 +25,7 @@ export type Platform =
   | 'ollama_cloud'
   | 'meta'
   | 'experiential'
+  | 'mlai'
   | 'composite'
 
 // ── Badge (bg + text + border, for inline badges with border) ───────
@@ -44,6 +45,7 @@ const BADGE: Record<Platform, string> = {
   cline: 'bg-violet-500/10 text-violet-600 border-violet-500/30 dark:text-violet-400',
   ollama_cloud: 'bg-stone-500/10 text-stone-600 border-stone-500/30 dark:text-stone-300',
   meta: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30 dark:text-emerald-400',
+  mlai: 'bg-fuchsia-500/10 text-fuchsia-600 border-fuchsia-500/30 dark:text-fuchsia-400',
   experiential: 'bg-teal-500/10 text-teal-700 border-teal-500/30 dark:text-teal-300',
   composite: 'bg-cyan-500/10 text-cyan-700 border-cyan-500/30 dark:text-cyan-300',
 }
@@ -66,6 +68,7 @@ const BADGE_LIGHT: Record<Platform, string> = {
   cline: 'bg-violet-500/10 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300',
   ollama_cloud: 'bg-stone-500/10 text-stone-600 dark:bg-stone-500/10 dark:text-stone-300',
   meta: 'bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-300',
+  mlai: 'bg-fuchsia-500/10 text-fuchsia-600 dark:bg-fuchsia-500/10 dark:text-fuchsia-300',
   experiential: 'bg-teal-500/10 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300',
   composite: 'bg-cyan-500/10 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300',
 }
@@ -87,6 +90,7 @@ const BORDER: Record<Platform, string> = {
   cline: 'border-violet-500/20 dark:border-violet-500/20',
   ollama_cloud: 'border-stone-500/20 dark:border-stone-500/20',
   meta: 'border-emerald-500/20 dark:border-emerald-500/20',
+  mlai: 'border-fuchsia-500/20 dark:border-fuchsia-500/20',
   experiential: 'border-teal-500/20 dark:border-teal-500/20',
   composite: 'border-cyan-500/20 dark:border-cyan-500/20',
 }
@@ -109,6 +113,7 @@ const BORDER_STRONG: Record<Platform, string> = {
   cline: 'border-violet-500/35 dark:border-violet-500/30',
   ollama_cloud: 'border-stone-500/35 dark:border-stone-500/30',
   meta: 'border-emerald-500/35 dark:border-emerald-500/30',
+  mlai: 'border-fuchsia-500/35 dark:border-fuchsia-500/30',
   experiential: 'border-teal-500/35 dark:border-teal-500/30',
   composite: 'border-cyan-500/35 dark:border-cyan-500/30',
 }
@@ -132,6 +137,7 @@ const ACCENT: Record<Platform, string> = {
   cline: '#8b5cf6', // violet-500（Cline 品牌紫 #9F58FA）
   ollama_cloud: '#78716c', // stone-500
   meta: '#10b981', // emerald-500（Meta Muse）
+  mlai: '#d946ef', // fuchsia-500（ML.ai）
   experiential: '#14b8a6', // teal-500
   composite: '#06b6d4', // cyan-500
 }
@@ -154,6 +160,7 @@ const ACCENT_BAR: Record<Platform, string> = {
   cline: 'bg-gradient-to-r from-violet-400 to-violet-500',
   ollama_cloud: 'bg-gradient-to-r from-stone-400 to-stone-500',
   meta: 'bg-gradient-to-r from-emerald-400 to-emerald-500',
+  mlai: 'bg-gradient-to-r from-fuchsia-400 to-fuchsia-500',
   experiential: 'bg-gradient-to-r from-teal-400 to-teal-500',
   composite: 'bg-gradient-to-r from-slate-500 to-cyan-500',
 }
@@ -176,6 +183,7 @@ const TEXT: Record<Platform, string> = {
   cline: 'text-violet-600 dark:text-violet-400',
   ollama_cloud: 'text-stone-600 dark:text-stone-300',
   meta: 'text-emerald-600 dark:text-emerald-400',
+  mlai: 'text-fuchsia-600 dark:text-fuchsia-400',
   experiential: 'text-teal-700 dark:text-teal-300',
   composite: 'text-cyan-700 dark:text-cyan-300',
 }
@@ -198,6 +206,7 @@ const ICON: Record<Platform, string> = {
   cline: 'text-violet-500 dark:text-violet-400',
   ollama_cloud: 'text-stone-500 dark:text-stone-300',
   meta: 'text-emerald-500 dark:text-emerald-400',
+  mlai: 'text-fuchsia-500 dark:text-fuchsia-400',
   experiential: 'text-teal-500 dark:text-teal-400',
   composite: 'text-cyan-600 dark:text-cyan-300',
 }
@@ -220,6 +229,7 @@ const BUTTON: Record<Platform, string> = {
   cline: 'bg-violet-500 text-white hover:bg-violet-600 active:bg-violet-700 dark:bg-violet-500/80 dark:hover:bg-violet-500',
   ollama_cloud: 'bg-stone-600 text-white hover:bg-stone-700 active:bg-stone-800 dark:bg-stone-600/80 dark:hover:bg-stone-600',
   meta: 'bg-emerald-500 text-white hover:bg-emerald-600 active:bg-emerald-700 dark:bg-emerald-500/80 dark:hover:bg-emerald-500',
+  mlai: 'bg-fuchsia-500 text-white hover:bg-fuchsia-600 active:bg-fuchsia-700 dark:bg-fuchsia-500/80 dark:hover:bg-fuchsia-500',
   experiential: 'bg-teal-500 text-white hover:bg-teal-600 active:bg-teal-700 dark:bg-teal-500/80 dark:hover:bg-teal-500',
   composite: 'bg-cyan-700 text-white hover:bg-cyan-800 active:bg-cyan-900 dark:bg-cyan-600 dark:hover:bg-cyan-500',
 }
@@ -242,6 +252,7 @@ const DISCOUNT: Record<Platform, string> = {
   cline: 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300',
   ollama_cloud: 'bg-stone-100 text-stone-800 dark:bg-stone-900/40 dark:text-stone-300',
   meta: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+  mlai: 'bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-900/40 dark:text-fuchsia-300',
   experiential: 'bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300',
   composite: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300',
 }
@@ -264,6 +275,7 @@ const GRADIENT: Record<Platform, string> = {
   cline: 'from-violet-500 to-violet-600',
   ollama_cloud: 'from-stone-600 to-stone-800',
   meta: 'from-emerald-500 to-emerald-600',
+  mlai: 'from-fuchsia-500 to-fuchsia-600',
   experiential: 'from-teal-500 to-teal-600',
   composite: 'from-slate-600 to-cyan-600',
 }
@@ -286,6 +298,7 @@ const GRADIENT_TEXT: Record<Platform, string> = {
   cline: 'text-violet-100',
   ollama_cloud: 'text-stone-100',
   meta: 'text-emerald-100',
+  mlai: 'text-fuchsia-100',
   experiential: 'text-teal-100',
   composite: 'text-cyan-100',
 }
@@ -307,6 +320,7 @@ const GRADIENT_SUBTEXT: Record<Platform, string> = {
   cline: 'text-violet-200',
   ollama_cloud: 'text-stone-200',
   meta: 'text-emerald-200',
+  mlai: 'text-fuchsia-200',
   experiential: 'text-teal-200',
   composite: 'text-cyan-200',
 }
@@ -331,6 +345,7 @@ function isPlatform(p: string): p is Platform {
     p === 'cline' ||
     p === 'ollama_cloud' ||
     p === 'meta' ||
+    p === 'mlai' ||
     p === 'experiential' ||
     p === 'composite'
   )

@@ -254,6 +254,21 @@ var providerProfiles = map[string]*ProviderProfile{
 			},
 		},
 	},
+	PlatformMLAI: {
+		Platform:           PlatformMLAI,
+		DefaultMode:        AccountModePayG,
+		DefaultAPIProtocol: APIProtocolChatCompletions,
+		Routing:            ProviderRoutingByModel,
+		DefaultTestModel:   DefaultMLAITestModel,
+		Modes: map[string]ProviderEndpoints{
+			AccountModePayG: {
+				BaseURLs: map[string]string{
+					APIProtocolChatCompletions: DefaultMLAIBaseURL,
+				},
+				ProtocolRules: DefaultMLAIProtocolRules(),
+			},
+		},
+	},
 	PlatformMeta: {
 		Platform:         PlatformMeta,
 		DefaultMode:      AccountModePayG,

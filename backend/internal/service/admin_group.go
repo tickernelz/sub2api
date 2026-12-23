@@ -330,6 +330,8 @@ func defaultModelsListCandidateIDs(platform string) []string {
 		return DefaultOpenCodeGoModelIDs()
 	case PlatformMeta:
 		return append([]string(nil), DefaultMetaModelIDs...)
+	case PlatformMLAI:
+		return DefaultMLAIModelIDs()
 	case PlatformTypeSafe:
 		return []string{typesafe.JevLatestModel}
 	case PlatformOllamaCloud:
@@ -393,6 +395,7 @@ func groupSupportsOAuthOnlyFilter(platform string) bool {
 		platform == PlatformGemini ||
 		platform == PlatformGrok ||
 		platform == PlatformMeta ||
+		platform == PlatformMLAI ||
 		platform == PlatformComposite
 }
 

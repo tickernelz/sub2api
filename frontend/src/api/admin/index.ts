@@ -19,6 +19,7 @@ import geminiAPI from './gemini'
 import antigravityAPI from './antigravity'
 import grokAPI from './grok'
 import metaAPI from './meta'
+import mlaiAPI from './mlai'
 import cnProvidersAPI from './cnProviders'
 import userAttributesAPI from './userAttributes'
 import opsAPI from './ops'
@@ -58,6 +59,7 @@ export const adminAPI = {
   antigravity: antigravityAPI,
   grok: grokAPI,
   meta: metaAPI,
+  mlai: mlaiAPI,
   cnProviders: cnProvidersAPI,
   userAttributes: userAttributesAPI,
   ops: opsAPI,
