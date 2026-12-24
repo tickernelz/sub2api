@@ -13,6 +13,7 @@ const (
 	CodeTrialHours       = "trial_hours"
 	CodeBillingLimit     = "billing_limit"
 	CodeSignInRequired   = "sign_in_required"
+	CodeRunTokenInvalid  = "run_token_invalid"
 	CodeNotConfigured    = "not_configured"
 )
 

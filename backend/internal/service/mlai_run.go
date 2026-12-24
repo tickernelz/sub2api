@@ -68,7 +68,7 @@ func (s *OpenAIGatewayService) startMLAIRunWithClient(ctx context.Context, clien
 		Effort:        effort,
 		Mode:          mlai.RunModeApprove,
 		Task:          task,
-		Steps:         mlai.DefaultRunSteps,
+		Steps:         mlai.MaxRunSteps,
 		FolderProject: project,
 	}
 	deviceToken, tokenErr := s.mlaiDeviceToken(ctx, client, account)
@@ -465,19 +465,6 @@ func (s *OpenAIGatewayService) finishMLAIRunWithClient(account *Account, client 
 	if err := client.FinishRun(ctx, run.Token, state, usage); err != nil {
 		logger.L().Warn("mlai_run_finish_failed", zap.Int64("account_id", account.ID), zap.String("state", state), zap.Error(err))
 	}
-}
-
-func (s *OpenAIGatewayService) applyMLAIRunResponse(account *Account, run *mlai.StartResult, resp *http.Response) {
-	if resp == nil || resp.Body == nil || run == nil {
-		return
-	}
-	if resp.StatusCode >= http.StatusBadRequest {
-		go s.finishMLAIRun(account, run, "error", mlai.FinishUsage{})
-		return
-	}
-	resp.Body = newMLAIRunResponseBody(resp.Body, func(state string, usage mlai.FinishUsage) {
-		s.finishMLAIRun(account, run, state, usage)
-	})
 }
 
 func (s *OpenAIGatewayService) mlaiRunFailoverError(account *Account, _ *gin.Context, err error) error {

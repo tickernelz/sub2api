@@ -217,7 +217,7 @@ func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, clientStream := range []bool{false, true} {
 		upstream := &mlaiRecordingUpstream{responses: []*http.Response{
-			mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","expires":1798080616358,"budget":40000000,"accountTokensLeft":999,"gateway":"https://code.ml.ai/api/model/v1","model":{"id":"mlai-code","contextWindow":1048576,"responseReserve":32768,"vision":true},"caps":{"efforts":["low","high","max"],"nativeTools":true,"stream":true,"reasoningField":true,"maxTokensField":"max_completion_tokens","review":true,"notes":false,"headers":{}},"harness":"mlai"}`),
+			mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","expires":4102444800000,"budget":40000000,"accountTokensLeft":999,"gateway":"https://code.ml.ai/api/model/v1","model":{"id":"mlai-code","contextWindow":1048576,"responseReserve":32768,"vision":true},"caps":{"efforts":["low","high","max"],"nativeTools":true,"stream":true,"reasoningField":true,"maxTokensField":"max_completion_tokens","review":true,"notes":false,"headers":{}},"harness":"mlai"}`),
 			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"PONG\"}}],\"model\":\"pixis-opus\"}\n\ndata: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"delta\":{}}],\"model\":\"pixis-opus\"}\n\ndata: {\"choices\":[],\"model\":\"pixis-opus\",\"usage\":{\"prompt_tokens\":44,\"completion_tokens\":15,\"total_tokens\":59}}\n\ndata: [DONE]\n\n"))},
 			mlaiJSONResponse(http.StatusOK, `{"ok":true,"finished":true,"tokens":59,"calls":1}`),
 		}}
@@ -248,6 +248,8 @@ func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 		result, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
 		require.NoError(t, err)
 		require.NotNil(t, result)
+		waitMLAIRunReleases(t, svc)
+		svc.CloseMLAIRuns()
 		require.Eventually(t, func() bool { return upstream.requestCount() >= 3 }, 2*time.Second, 10*time.Millisecond)
 		upstreamRequests, upstreamBodies := upstream.snapshot()
 
@@ -263,7 +265,7 @@ func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 		require.Equal(t, "medium", startBody.Get("run.effort").String())
 		require.Equal(t, "engineer", startBody.Get("run.role").String())
 		require.Equal(t, "approve", startBody.Get("run.mode").String())
-		require.Equal(t, float64(120), startBody.Get("run.steps").Float())
+		require.Equal(t, float64(490), startBody.Get("run.steps").Float())
 		require.Equal(t, float64(1), startBody.Get("run.engineCaps").Float())
 		require.Equal(t, "Reply with the single word PONG.", startBody.Get("run.task").String())
 
@@ -352,7 +354,7 @@ func TestMLAIRunFinishesWhenChatTransportFails(t *testing.T) {
 	upstream := &mlaiSequenceUpstream{
 		finishCh: finishCh,
 		responses: []*http.Response{
-			mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","expires":1798080616358,"budget":10,"accountTokensLeft":9,"gateway":"https://code.ml.ai/api/model/v1","model":{"id":"mlai-code"},"caps":{"efforts":["low"],"stream":true,"reasoningField":true,"headers":{}},"harness":"mlai"}`),
+			mlaiJSONResponse(http.StatusOK, `{"runId":"r1","token":"mlrun_abc","expires":4102444800000,"budget":10,"accountTokensLeft":9,"gateway":"https://code.ml.ai/api/model/v1","model":{"id":"mlai-code"},"caps":{"efforts":["low"],"stream":true,"reasoningField":true,"headers":{}},"harness":"mlai"}`),
 		},
 	}
 	account := &Account{
@@ -374,8 +376,10 @@ func TestMLAIRunFinishesWhenChatTransportFails(t *testing.T) {
 
 	_, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
 	require.Error(t, err)
-
-	require.Eventually(t, func() bool { return len(upstream.finishRequests()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	require.Empty(t, upstream.finishRequests())
+	waitMLAIRunReleases(t, svc)
+	svc.CloseMLAIRuns()
+	require.Len(t, upstream.finishRequests(), 1)
 	finishReq := upstream.finishRequests()[0]
 	require.Equal(t, "Bearer mlrun_abc", finishReq.Header.Get("Authorization"))
 }
@@ -390,6 +394,7 @@ func TestMLAIRunStopsRunWhenGatewayURLInvalid(t *testing.T) {
 	}
 	account := &Account{ID: 202, Name: "mlai-badgw", Platform: PlatformMLAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1, Credentials: map[string]any{"access_token": "mlaid_device"}}
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	defer svc.CloseMLAIRuns()
 	body := []byte(`{"model":"pixis-opus","messages":[{"role":"user","content":"hi"}],"stream":true}`)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
