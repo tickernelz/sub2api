@@ -241,93 +241,127 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body); err != nil {
 		return nil, err
 	}
-	var mlaiRun *mlai.StartResult
-	mlaiRunHandedOff := false
+	var mlaiLease *mlaiRunLease
+	var mlaiOriginalBody []byte
 	if account.IsMLAI() {
-		run, startErr := s.startMLAIGatewayRun(ctx, account, body)
-		if startErr != nil {
-			return nil, startErr
+		mlaiOriginalBody = bytes.Clone(body)
+		lease, leaseErr := s.acquireMLAIRun(ctx, c, account, mlaiOriginalBody)
+		if leaseErr != nil {
+			return nil, leaseErr
 		}
-		mlaiRun = run
-		defer func() {
-			if !mlaiRunHandedOff {
-				go s.finishMLAIRun(account, run, "error", mlai.FinishUsage{})
-			}
-		}()
-		gatewayURL, urlErr := mlai.ChatCompletionsURL(run.Gateway)
+		mlaiLease = lease
+		gatewayURL, urlErr := mlai.ChatCompletionsURL(lease.entry.run.Gateway)
 		if urlErr != nil {
+			s.evictMLAIRunLease(lease)
+			mlaiLease = nil
 			return nil, urlErr
 		}
-		body = applyMLAIRunBody(body, run, "")
-		bearerToken = run.Token
+		body = applyMLAIRunBody(mlaiOriginalBody, lease.entry.run, "")
+		bearerToken = lease.entry.run.Token
 		targetURL = gatewayURL
 	}
-	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
-	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(body))
-	releaseUpstreamCtx()
-	if err != nil {
-		return nil, fmt.Errorf("build upstream request: %w", err)
-	}
-	// 记录本次实际选择的协议端点，供错误日志和用量日志在没有
-	// OpenAIForwardResult（例如 503/传输失败）时使用。每次发送都覆盖，
-	// 避免 Gin context 在账号 failover 尝试之间残留旧端点。
-	SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
-	upstreamReq = upstreamReq.WithContext(WithHTTPUpstreamProfile(upstreamReq.Context(), HTTPUpstreamProfileOpenAI))
-	upstreamReq.Header.Set("Content-Type", "application/json")
-	upstreamReq.Header.Set("Authorization", "Bearer "+bearerToken)
-	if stream {
-		upstreamReq.Header.Set("Accept", "text/event-stream")
-	} else {
-		upstreamReq.Header.Set("Accept", "application/json")
-	}
+	mlaiHandedOff := false
+	defer func() {
+		if mlaiLease != nil && !mlaiHandedOff {
+			s.releaseMLAIRun(mlaiLease, "error", mlai.FinishUsage{})
+		}
+	}()
+	var resp *http.Response
+	for attempt := 0; attempt < 2; attempt++ {
+		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
+		upstreamReq, reqErr := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(body))
+		releaseUpstreamCtx()
+		if reqErr != nil {
+			return nil, fmt.Errorf("build upstream request: %w", reqErr)
+		}
+		// 记录本次实际选择的协议端点，供错误日志和用量日志在没有
+		// OpenAIForwardResult（例如 503/传输失败）时使用。每次发送都覆盖，
+		// 避免 Gin context 在账号 failover 尝试之间残留旧端点。
+		SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
+		upstreamReq = upstreamReq.WithContext(WithHTTPUpstreamProfile(upstreamReq.Context(), HTTPUpstreamProfileOpenAI))
+		upstreamReq.Header.Set("Content-Type", "application/json")
+		upstreamReq.Header.Set("Authorization", "Bearer "+bearerToken)
+		if stream {
+			upstreamReq.Header.Set("Accept", "text/event-stream")
+		} else {
+			upstreamReq.Header.Set("Accept", "application/json")
+		}
 
-	// 透传白名单中的客户端 header。详见 openaiCCRawAllowedHeaders 的设计说明。
-	for key, values := range c.Request.Header {
-		lowerKey := strings.ToLower(key)
-		if openaiCCRawAllowedHeaders[lowerKey] {
-			for _, v := range values {
-				upstreamReq.Header.Add(key, v)
+		// 透传白名单中的客户端 header。详见 openaiCCRawAllowedHeaders 的设计说明。
+		for key, values := range c.Request.Header {
+			lowerKey := strings.ToLower(key)
+			if openaiCCRawAllowedHeaders[lowerKey] {
+				for _, v := range values {
+					upstreamReq.Header.Add(key, v)
+				}
 			}
 		}
-	}
-	if userAgent != "" {
-		upstreamReq.Header.Set("user-agent", userAgent)
-	}
-
-	if account.Platform == PlatformGrok {
-		if account.IsGrokOAuth() {
-			applyGrokCLIHeaders(upstreamReq.Header)
+		if userAgent != "" {
+			upstreamReq.Header.Set("user-agent", userAgent)
 		}
-		applyGrokCacheHeaders(upstreamReq.Header, grokCacheIdentity)
-	}
-	if account.IsMeta() {
-		meta.ApplyClientIdentity(upstreamReq.Header, "")
-		meta.ApplyContributorMode(upstreamReq.Header, gjson.GetBytes(body, "model").String())
-	}
-	if mlaiRun != nil {
-		account.mlaiGatewayHeaders(upstreamReq.Header, bearerToken, mlaiRun.Caps, stream)
-	}
-	// 官方 OpenCode / Command Code 上游收敛为规范客户端 UA：客户端透传的编程库
-	// UA 会命中其前置 Cloudflare bot 拦截（CF 1010/403），并被计入账号 403 strike。
-	applyOpenCodeUpstreamUserAgent(account, targetURL, upstreamReq.Header)
-	applyOpenAIChatSessionIDHeader(c, account, upstreamReq.Header, body)
 
-	// 账号级请求头覆写：放在所有内置默认头（含 Grok CLI 身份头）之后应用，
-	// 使配置值获得除共享传输层强制头之外的最高优先级。
-	account.ApplyHeaderOverrides(upstreamReq.Context(), upstreamReq.Header)
-	applyOpenCodeSessionHeader(c, account, targetURL, upstreamReq.Header, body)
+		if account.Platform == PlatformGrok {
+			if account.IsGrokOAuth() {
+				applyGrokCLIHeaders(upstreamReq.Header)
+			}
+			applyGrokCacheHeaders(upstreamReq.Header, grokCacheIdentity)
+		}
+		if account.IsMeta() {
+			meta.ApplyClientIdentity(upstreamReq.Header, "")
+			meta.ApplyContributorMode(upstreamReq.Header, gjson.GetBytes(body, "model").String())
+		}
+		if mlaiLease != nil {
+			account.mlaiGatewayHeaders(upstreamReq.Header, bearerToken, mlaiLease.entry.run.Caps, stream)
+		}
+		// 官方 OpenCode / Command Code 上游收敛为规范客户端 UA：客户端透传的编程库
+		// UA 会命中其前置 Cloudflare bot 拦截（CF 1010/403），并被计入账号 403 strike。
+		applyOpenCodeUpstreamUserAgent(account, targetURL, upstreamReq.Header)
+		applyOpenAIChatSessionIDHeader(c, account, upstreamReq.Header, body)
 
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+		// 账号级请求头覆写：放在所有内置默认头（含 Grok CLI 身份头）之后应用，
+		// 使配置值获得除共享传输层强制头之外的最高优先级。
+		account.ApplyHeaderOverrides(upstreamReq.Context(), upstreamReq.Header)
+		applyOpenCodeSessionHeader(c, account, targetURL, upstreamReq.Header, body)
+
+		proxyURL := ""
+		if account.ProxyID != nil && account.Proxy != nil {
+			proxyURL = account.Proxy.URL()
+		}
+		var sendErr error
+		resp, sendErr = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+		if sendErr != nil {
+			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, sendErr, false)
+		}
+		if mlaiLease == nil || !s.mlaiRunRejected(resp) {
+			break
+		}
+		if attempt == 0 {
+			s.evictMLAIRunLease(mlaiLease)
+			mlaiLease = nil
+			_ = resp.Body.Close()
+			fresh, freshErr := s.acquireFreshMLAIRun(ctx, c, account, mlaiOriginalBody)
+			if freshErr != nil {
+				return nil, freshErr
+			}
+			mlaiLease = fresh
+			gatewayURL, urlErr := mlai.ChatCompletionsURL(fresh.entry.run.Gateway)
+			if urlErr != nil {
+				s.evictMLAIRunLease(fresh)
+				mlaiLease = nil
+				return nil, urlErr
+			}
+			body = applyMLAIRunBody(mlaiOriginalBody, fresh.entry.run, "")
+			bearerToken = fresh.entry.run.Token
+			targetURL = gatewayURL
+			continue
+		}
+		s.evictMLAIRunLease(mlaiLease)
+		mlaiLease = nil
+		break
 	}
-	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
-	if err != nil {
-		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
-	}
-	if mlaiRun != nil {
-		s.applyMLAIRunResponse(account, mlaiRun, resp)
-		mlaiRunHandedOff = true
+	if mlaiLease != nil {
+		s.applyMLAIRunLeaseResponse(mlaiLease, resp)
+		mlaiHandedOff = true
 	}
 	return resp, nil
 }
