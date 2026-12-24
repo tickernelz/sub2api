@@ -525,6 +525,9 @@ type OpenAIGatewayService struct {
 	grokCredentialMutationLocks         sync.Map // key: int64(accountID), value: *sync.Mutex
 	mlaiBudgetPersistAt                 sync.Map
 	mlaiSessionRenewAt                  sync.Map
+	mlaiRunsOnce                        sync.Once
+	mlaiRunsSweepOnce                   sync.Once
+	mlaiRuns                            *mlaiRunPool
 	openaiOAuth429WindowStartUnixNano   atomic.Int64
 	openaiOAuth429WindowCount           atomic.Int64
 	openaiWSRetryMetrics                openAIWSRetryMetrics
@@ -758,6 +761,7 @@ func (s *OpenAIGatewayService) CloseOpenAIWSPool() {
 	if s == nil {
 		return
 	}
+	s.CloseMLAIRuns()
 	s.openaiCompatSessionResponses.Close()
 	s.openaiCompatAnthropicDigestSessions.Close()
 	if s.openaiWSPool != nil {
