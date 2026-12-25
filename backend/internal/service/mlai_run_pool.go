@@ -23,6 +23,7 @@ const (
 	mlaiRunMaxInflight       = 4
 	mlaiRunMaxOpen           = 32
 	mlaiRunSweepInterval     = time.Minute
+	mlaiRunStartTimeout      = 2 * time.Minute
 )
 
 var errMLAIRunPoolClosed = errors.New("mlai run pool is closed")
@@ -204,7 +205,7 @@ func (p *mlaiRunPool) evictExcessLocked() []*mlaiRunFinish {
 		var oldest *mlaiRunEntry
 		for _, list := range p.entries {
 			for _, entry := range list {
-				if entry.inflight > 0 || entry.closed {
+				if entry.inflight > 0 {
 					continue
 				}
 				if oldest == nil || entry.lastUsed.Before(oldest.lastUsed) || (entry.lastUsed.Equal(oldest.lastUsed) && entry.sequence < oldest.sequence) {
@@ -336,7 +337,9 @@ func (s *OpenAIGatewayService) acquireMLAIRun(ctx context.Context, c *gin.Contex
 		pool.starting[key] = start
 		pool.mu.Unlock()
 		s.finishMLAIRunsAsync(stale)
-		entry, err := s.startPooledMLAIRun(ctx, pool, key, account, body)
+		startCtx, cancelStart := mlaiRunStartContext(ctx)
+		entry, err := s.startPooledMLAIRun(startCtx, pool, key, account, body)
+		cancelStart()
 		var extra []*mlaiRunFinish
 		var closedFinish *mlaiRunFinish
 		var lease *mlaiRunLease
@@ -375,7 +378,9 @@ func (s *OpenAIGatewayService) acquireFreshMLAIRun(ctx context.Context, c *gin.C
 	pool := s.mlaiRunPoolInstance()
 	s.startMLAIRunSweeper(pool)
 	key := s.mlaiRunKeyFor(account, c, body)
-	entry, err := s.startPooledMLAIRun(ctx, pool, key, account, body)
+	startCtx, cancelStart := mlaiRunStartContext(ctx)
+	entry, err := s.startPooledMLAIRun(startCtx, pool, key, account, body)
+	cancelStart()
 	if err != nil {
 		return nil, err
 	}
@@ -396,6 +401,14 @@ func (s *OpenAIGatewayService) acquireFreshMLAIRun(ctx context.Context, c *gin.C
 	pool.mu.Unlock()
 	s.finishMLAIRunsAsync(extra)
 	return &mlaiRunLease{pool: pool, entry: entry}, nil
+}
+
+func mlaiRunStartContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	base := ctx
+	if base == nil {
+		base = context.Background()
+	}
+	return context.WithTimeout(context.WithoutCancel(base), mlaiRunStartTimeout)
 }
 
 func (s *OpenAIGatewayService) startPooledMLAIRun(ctx context.Context, pool *mlaiRunPool, key mlaiRunKey, account *Account, body []byte) (*mlaiRunEntry, error) {
@@ -441,6 +454,7 @@ func (s *OpenAIGatewayService) releaseMLAIRun(lease *mlaiRunLease, state string,
 		switch state {
 		case "error":
 			entry.hadError = true
+			entry.closed = true
 		case "stopped":
 			entry.hadStopped = true
 		}
@@ -448,9 +462,7 @@ func (s *OpenAIGatewayService) releaseMLAIRun(lease *mlaiRunLease, state string,
 			entry.lastUsed = now
 		}
 		var finish *mlaiRunFinish
-		if entry.inflight == 0 && entry.closed {
-			finish = pool.detachLocked(entry, false)
-		} else if entry.inflight == 0 && !entry.reusable(now) {
+		if entry.inflight == 0 && (entry.closed || !entry.reusable(now)) {
 			finish = pool.removeEntryLocked(entry)
 		}
 		pool.mu.Unlock()
