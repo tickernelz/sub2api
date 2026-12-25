@@ -36,6 +36,7 @@ type mlaiPoolUpstream struct {
 	chatTokens []string
 	expiresAt  int64
 	chatFunc   func(call int) *http.Response
+	startGate  chan struct{}
 }
 
 func newMLAIPoolUpstream() *mlaiPoolUpstream {
@@ -54,6 +55,12 @@ func (u *mlaiPoolUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*htt
 	defer u.mu.Unlock()
 	switch parsed.Get("action").String() {
 	case "start":
+		if u.startGate != nil {
+			gate := u.startGate
+			u.mu.Unlock()
+			<-gate
+			u.mu.Lock()
+		}
 		u.starts++
 		token := fmt.Sprintf("mlrun_%d", u.starts)
 		expires := u.expiresAt
@@ -439,6 +446,111 @@ func TestMLAIRunPoolDoesNotRetryOtherUpstreamErrors(t *testing.T) {
 			require.Equal(t, "error", finishes[0].state)
 		})
 	}
+}
+
+func TestMLAIRunPoolEvictsErroredRun(t *testing.T) {
+	upstream := newMLAIPoolUpstream()
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	account := mlaiPoolAccount(313, "mlai-errored")
+	c, _, body := mlaiPoolContext(t, "sess-errored", "pixis-opus", "hello")
+	first, err := svc.acquireMLAIRun(context.Background(), c, account, body)
+	require.NoError(t, err)
+	require.Equal(t, "mlrun_1", first.entry.run.Token)
+	svc.releaseMLAIRun(first, "error", mlai.FinishUsage{})
+	second, err := svc.acquireMLAIRun(context.Background(), c, account, body)
+	require.NoError(t, err)
+	require.Equal(t, "mlrun_2", second.entry.run.Token)
+	starts, _, _ := upstream.counts()
+	require.Equal(t, 2, starts)
+	finishes := waitMLAIRunFinishes(t, upstream, 1)
+	require.Equal(t, "mlrun_1", finishes[0].token)
+	require.Equal(t, "error", finishes[0].state)
+	svc.releaseMLAIRun(second, "completed", mlai.FinishUsage{Tokens: 13, Calls: 1})
+	svc.CloseMLAIRuns()
+	all := waitMLAIRunFinishes(t, upstream, 2)
+	require.Len(t, all, 2)
+}
+
+func TestMLAIRunStartContextSurvivesClientCancel(t *testing.T) {
+	parent, cancelParent := context.WithCancel(context.Background())
+	cancelParent()
+	startCtx, cancelStart := mlaiRunStartContext(parent)
+	defer cancelStart()
+	require.NoError(t, startCtx.Err())
+	deadline, ok := startCtx.Deadline()
+	require.True(t, ok)
+	require.WithinDuration(t, time.Now().Add(mlaiRunStartTimeout), deadline, 5*time.Second)
+}
+
+func TestMLAIRunPoolWaitingRequesterSurvivesStarterCancel(t *testing.T) {
+	upstream := newMLAIPoolUpstream()
+	gate := make(chan struct{})
+	upstream.startGate = gate
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	account := mlaiPoolAccount(314, "mlai-waiting")
+	c, _, body := mlaiPoolContext(t, "sess-waiting", "pixis-opus", "hello")
+
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	firstResult := make(chan *mlaiRunLease, 1)
+	firstErr := make(chan error, 1)
+	go func() {
+		lease, err := svc.acquireMLAIRun(firstCtx, c, account, body)
+		if err != nil {
+			firstErr <- err
+			return
+		}
+		firstResult <- lease
+	}()
+	require.Eventually(t, func() bool {
+		pool := svc.mlaiRunPoolInstance()
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		return len(pool.starting) == 1
+	}, 2*time.Second, 5*time.Millisecond)
+
+	secondResult := make(chan *mlaiRunLease, 1)
+	secondErr := make(chan error, 1)
+	go func() {
+		lease, err := svc.acquireMLAIRun(context.Background(), c, account, body)
+		if err != nil {
+			secondErr <- err
+			return
+		}
+		secondResult <- lease
+	}()
+	require.Eventually(t, func() bool {
+		pool := svc.mlaiRunPoolInstance()
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		return len(pool.entries) == 0
+	}, 100*time.Millisecond, 5*time.Millisecond)
+	cancelFirst()
+	close(gate)
+
+	select {
+	case err := <-secondErr:
+		t.Fatalf("waiting requester failed: %v", err)
+	case lease := <-secondResult:
+		require.Equal(t, "mlrun_1", lease.entry.run.Token)
+		svc.releaseMLAIRun(lease, "completed", mlai.FinishUsage{Tokens: 5, Calls: 1})
+	case <-time.After(3 * time.Second):
+		t.Fatal("waiting requester did not get the run")
+	}
+	select {
+	case err := <-firstErr:
+		t.Fatalf("starter failed: %v", err)
+	case firstLease := <-firstResult:
+		require.Equal(t, "mlrun_1", firstLease.entry.run.Token)
+		svc.releaseMLAIRun(firstLease, "completed", mlai.FinishUsage{})
+	case <-time.After(3 * time.Second):
+		t.Fatal("starter did not get the run after client cancel")
+	}
+	starts, _, _ := upstream.counts()
+	require.Equal(t, 1, starts)
+	svc.CloseMLAIRuns()
+	finishes := waitMLAIRunFinishes(t, upstream, 1)
+	require.Equal(t, "completed", finishes[0].state)
+	require.Equal(t, 1, int(finishes[0].calls))
 }
 
 func TestMLAIRunPoolFinishStateReflectsOutcome(t *testing.T) {

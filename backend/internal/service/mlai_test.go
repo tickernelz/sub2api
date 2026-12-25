@@ -379,7 +379,7 @@ func TestMLAIRunFinishesWhenChatTransportFails(t *testing.T) {
 	require.Empty(t, upstream.finishRequests())
 	waitMLAIRunReleases(t, svc)
 	svc.CloseMLAIRuns()
-	require.Len(t, upstream.finishRequests(), 1)
+	require.Eventually(t, func() bool { return len(upstream.finishRequests()) == 1 }, 2*time.Second, 5*time.Millisecond)
 	finishReq := upstream.finishRequests()[0]
 	require.Equal(t, "Bearer mlrun_abc", finishReq.Header.Get("Authorization"))
 }
