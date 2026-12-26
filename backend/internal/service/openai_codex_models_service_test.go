@@ -1179,7 +1179,8 @@ func TestBuildCodexModelsManifestForGroupUsesImageInputForEveryProvider(t *testi
 		{"anthropic synced image metadata", PlatformAnthropic, "claude-sonnet-5-5", "", nil, []string{"text", "image"}, []any{"text", "image"}},
 		{"kimi declared model", PlatformKimi, "kimi-k3.1-pro", "", []any{"kimi-k3.1-pro"}, nil, []any{"text", "image"}},
 		{"minimax declared model", PlatformMiniMax, "minimax-m3", "", []any{"minimax-m3"}, nil, []any{"text", "image"}},
-		{"minimax undeclared model without metadata", PlatformMiniMax, "minimax-m3", "", nil, nil, []any{"text"}},
+		{"minimax undeclared model on the official endpoint", PlatformMiniMax, "minimax-m3", "", nil, nil, []any{"text", "image"}},
+		{"minimax undeclared model on a custom endpoint", PlatformMiniMax, "minimax-m3", "http://minimax.internal:8000/v1", nil, nil, []any{"text"}},
 		{"grok declared model on a custom endpoint", PlatformGrok, "grok-vision-local", "http://grok.internal:8000/v1", []any{"grok-vision-local"}, nil, []any{"text", "image"}},
 		{"grok undeclared model on a custom endpoint", PlatformGrok, "grok-vision-local", "http://grok.internal:8000/v1", nil, nil, []any{"text"}},
 	}
