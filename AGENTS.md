@@ -388,6 +388,49 @@ go test -tags=unit ./internal/service/ -run 'TestResolveAnthropicGatewayModelCov
 cd ../frontend && ./node_modules/.bin/vitest run src/components/account/__tests__/EditAccountModal.anthropicModelRestriction.spec.ts src/components/account/__tests__/CreateAccountModal.anthropicModelRestriction.spec.ts
 ```
 
+### M. Non-stream chat clients answered from a streamed upstream
+
+Upstreams such as `api.inferhub.dev` end a non-streaming Chat Completions at about 120 s and still answer 200 with `finish_reason: stop`, partial content and zero usage. The fork therefore asks those upstreams to stream with `include_usage` even when the client did not request a stream, and builds the non-streaming reply itself.
+
+Scope (each path has its own keep-set commit):
+
+- raw `/v1/chat/completions` for OpenAI-compatible API-key accounts (`openai_gateway_chat_completions_raw.go`, `openai_chat_stream_accumulator.go`);
+- the `/v1/messages` chat-completions fallback (`openai_gateway_messages_chat_fallback.go`);
+- the `/v1/responses` chat-completions fallback (`openai_gateway_responses_chat_fallback.go`).
+
+Required invariants:
+
+- Always send `stream: true` plus `stream_options.include_usage` on those paths; `ccUpstreamStreamed(resp)` detects an upstream that ignores `stream` and answers JSON with `Content-Type: application/json`, and that reply keeps the buffered path.
+- A stream that ends without `finish_reason` or `[DONE]` is a failover error before any byte reaches the client (raw and messages fallback answer 502).
+- Assemble the reply from raw chunk payloads with gjson (`newChatCompletionsStreamAccumulator`). Never rebuild it through typed structs: `choices[].logprobs`, `message.annotations`/`audio`, legacy `function_call`, non-standard usage fields such as `prompt_cache_hit_tokens`/`cost` and provider top-level fields such as `citations` must survive.
+- Tests that pin an outbound body for a chat upstream expect `stream:true` and `stream_options.include_usage`; add those two fields instead of reverting the behavior (`openai_gateway_kimi_dynamic_tools_test.go`, `openai_messages_effort_policy_test.go`, `openai_gateway_credential_failover_loop_test.go`).
+
+### N. ML.ai provider (platform `mlai`)
+
+Adds ML.ai (browser OAuth login, device token, run lifecycle) as a Chat Completions-only provider.
+
+- Platform `mlai` is registered in `backend/internal/domain/constants.go` and `backend/internal/service/provider_profile.go`; `DefaultMLAIProtocolRules` routes `*` to Chat Completions. `pkg/mlai` holds the client, OAuth service and run model.
+- Accounts authenticate with a device token (`mlaiDeviceTokenKey`); `MLAILogin.vue` drives the browser login/callback, `MLAIOAuthService` stores the token.
+- Each gateway request drives an ML.ai run through the run pool in `backend/internal/service/mlai_run_pool.go`. The pool key is (account, model, session hash from `GenerateSessionHash`). An entry is reusable until it is closed, reaches the token budget (`mlaiRunTokenBudgetCap`, 36,000,000 tokens), comes within `mlaiRunReuseExpiryMargin` (15 minutes) of its run expiry, or sits idle for `mlaiRunIdleTTL` (30 minutes); at most `mlaiRunMaxInflight` (4) requests run in flight on one entry and `mlaiRunMaxOpen` (32) entries stay open. A rejected run (409 / `run_token_invalid`) retires the entry and the request retries once in a fresh run; a transient upstream error keeps the entry open. Keep any pool-key change paired with the tests in `mlai_run_pool_test.go`.
+- Billing snapshot: `/api/billing` answers period `runs` and `dailyLimits.run_start` (300 runs per day, reset 00:00 UTC). The snapshot is persisted under `mlai_usage_*` in `account.extra` and only advances on a successful billing fetch; passive reads (`source=passive`) serve the stored snapshot and never probe. `MLAIUsageCell.vue` renders period runs, daily run limit and the sample time.
+- Models: `defaultMLAIModelIDs()` is the static catalog (`pixis-opus`, `pixis`, `pixis-sol`, `gpt-6-astra`, `grok-4.7`, `mlai-coder`, `claude-sonnet-5.5`, `claude-fable-5.2`, `glm-5.3`, `ml-ai-forge`), default test model `pixis-opus`.
+- Platform catalog JSON, `platformColors.ts`, `keyGroupProviders.ts`, `UseKeyModal.vue` and `PlatformIcon.vue` carry the `mlai` entry; regenerate the catalog with `UPDATE_PLATFORM_CATALOG=1 go test -tags unit ./internal/service/ -run TestFrontendBuiltinPlatformCatalogInSync` after touching `platforms.go` or `provider_profile.go`.
+
+Verification:
+
+```bash
+cd backend
+go test -tags=unit ./internal/pkg/mlai/ ./internal/service/ -run 'MLAI|Mlai' -count=1
+cd ../frontend && ./node_modules/.bin/vitest run src/components/account/__tests__/MLAI
+```
+
+### Retired fork features
+
+Features removed because upstream now ships an equivalent with the same behavior:
+
+- **OpenAI Responses input metadata stripping** (entry E): superseded by upstream `normalizeOpenAIResponsesRejectedFieldRetryBody`; the fork no longer carries proactive stripping.
+- **Frontend audit advisory bump** (`fix(frontend): resolve high-severity audit advisories`): upstream `16ce1caeb` raises the same advisories (axios `^1.21.0`, `es-toolkit@<1.53.1: ^1.53.1`); both lockfiles resolve axios `1.23.0` and es-toolkit `1.54.0`, so replaying the fork commit would only fight the upstream override specifier. Do not reintroduce fork-only audit bumps while upstream keeps the advisories fixed.
+
 ## 3. Upstream and workflow divergence
 
 The fork follows upstream `.github/` workflows except for these intentional changes:
