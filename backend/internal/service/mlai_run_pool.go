@@ -564,10 +564,6 @@ func (s *OpenAIGatewayService) mlaiRunRejection(resp *http.Response) string {
 	}
 }
 
-func (s *OpenAIGatewayService) mlaiRunRejected(resp *http.Response) bool {
-	return s.mlaiRunRejection(resp) != mlaiRunRejectedNone
-}
-
 func (s *OpenAIGatewayService) sendMLAIRunFinish(finish *mlaiRunFinish) {
 	if s == nil || finish == nil || finish.account == nil || finish.run == nil {
 		return
