@@ -448,7 +448,7 @@ func TestMLAIRunPoolDoesNotRetryOtherUpstreamErrors(t *testing.T) {
 	}
 }
 
-func TestMLAIRunPoolEvictsErroredRun(t *testing.T) {
+func TestMLAIRunPoolReusesRunAfterUpstreamError(t *testing.T) {
 	upstream := newMLAIPoolUpstream()
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
 	account := mlaiPoolAccount(313, "mlai-errored")
@@ -459,16 +459,15 @@ func TestMLAIRunPoolEvictsErroredRun(t *testing.T) {
 	svc.releaseMLAIRun(first, "error", mlai.FinishUsage{})
 	second, err := svc.acquireMLAIRun(context.Background(), c, account, body)
 	require.NoError(t, err)
-	require.Equal(t, "mlrun_2", second.entry.run.Token)
-	starts, _, _ := upstream.counts()
-	require.Equal(t, 2, starts)
-	finishes := waitMLAIRunFinishes(t, upstream, 1)
-	require.Equal(t, "mlrun_1", finishes[0].token)
-	require.Equal(t, "error", finishes[0].state)
+	require.Equal(t, "mlrun_1", second.entry.run.Token)
+	starts, _, finishes := upstream.counts()
+	require.Equal(t, 1, starts)
+	require.Empty(t, finishes)
 	svc.releaseMLAIRun(second, "completed", mlai.FinishUsage{Tokens: 13, Calls: 1})
 	svc.CloseMLAIRuns()
-	all := waitMLAIRunFinishes(t, upstream, 2)
-	require.Len(t, all, 2)
+	all := waitMLAIRunFinishes(t, upstream, 1)
+	require.Len(t, all, 1)
+	require.Equal(t, "mlrun_1", all[0].token)
 }
 
 func TestMLAIRunStartContextSurvivesClientCancel(t *testing.T) {
