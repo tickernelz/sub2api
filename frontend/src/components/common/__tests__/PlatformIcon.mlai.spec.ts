@@ -7,6 +7,7 @@ describe('PlatformIcon ML.ai', () => {
     const wrapper = mount(PlatformIcon, { props: { platform: 'mlai' } })
     const svg = wrapper.get('svg')
     expect(svg.element.getAttribute('viewBox')).toBe('5.5 10.5 21 11')
+    expect(svg.element.getAttribute('aria-hidden')).toBe('true')
     expect(svg.findAll('path')).toHaveLength(1)
     expect(svg.get('path').attributes('d')).toContain('M5.68 5.792')
   })
