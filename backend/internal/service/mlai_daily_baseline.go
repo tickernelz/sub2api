@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -9,23 +10,40 @@ import (
 )
 
 func (s *OpenAIGatewayService) rememberMLAIBaselineAccount(account *Account) {
-	if s == nil || account == nil || !account.IsMLAI() {
+	if s == nil || account == nil || account.ID <= 0 || !account.IsMLAI() {
 		return
 	}
-	s.mlaiBaselineAccounts.Store(account.ID, account)
+	s.mlaiBaselineAccounts.Store(account.ID, struct{}{})
 }
 
-func (s *OpenAIGatewayService) captureMLAIDailyBaselines() {
-	now := time.Now().UTC()
-	s.mlaiBaselineAccounts.Range(func(key, value any) bool {
-		account, ok := value.(*Account)
+func (s *OpenAIGatewayService) captureMLAIDailyBaselines(now time.Time) {
+	if s == nil || s.accountRepo == nil || !mlaiBaselineWindowOpen(now) {
+		return
+	}
+	s.mlaiBaselineAccounts.Range(func(key, _ any) bool {
+		accountID, ok := key.(int64)
 		if !ok {
 			s.mlaiBaselineAccounts.Delete(key)
+			return true
+		}
+		account, err := s.loadMLAIBaselineAccount(accountID)
+		if errors.Is(err, ErrAccountNotFound) {
+			s.mlaiBaselineAccounts.Delete(key)
+			return true
+		}
+		if err != nil {
+			logger.L().Warn("mlai_daily_baseline_load_failed", zap.Int64("account_id", accountID), zap.Error(err))
 			return true
 		}
 		s.captureMLAIDailyBaseline(account, now)
 		return true
 	})
+}
+
+func (s *OpenAIGatewayService) loadMLAIBaselineAccount(accountID int64) (*Account, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), mlaiSettingsTimeout)
+	defer cancel()
+	return s.accountRepo.GetByID(ctx, accountID)
 }
 
 func (s *OpenAIGatewayService) captureMLAIDailyBaseline(account *Account, now time.Time) {

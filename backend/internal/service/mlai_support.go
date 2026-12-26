@@ -315,13 +315,16 @@ func mlaiBaselineDay(now time.Time) time.Time {
 	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
 }
 
+func mlaiBaselineWindowOpen(now time.Time) bool {
+	return now.UTC().Sub(mlaiBaselineDay(now)) <= mlaiBaselineCaptureSpan
+}
+
 func mlaiBaselineDue(account *Account, now time.Time) bool {
-	boundary := mlaiBaselineDay(now)
-	if now.UTC().Sub(boundary) > mlaiBaselineCaptureSpan {
+	if !mlaiBaselineWindowOpen(now) {
 		return false
 	}
 	baseline := mlaiBaselineFromAccount(account)
-	return baseline == nil || baseline.ResetAt != boundary.Format(time.RFC3339)
+	return baseline == nil || baseline.ResetAt != mlaiBaselineDay(now).Format(time.RFC3339)
 }
 
 func mlaiBaselineUpdates(now time.Time, runs int) map[string]any {

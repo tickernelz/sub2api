@@ -299,7 +299,7 @@ func (s *OpenAIGatewayService) sweepMLAIRuns(pool *mlaiRunPool) {
 	}
 	pool.mu.Unlock()
 	s.finishMLAIRunsAsync(finishes)
-	s.captureMLAIDailyBaselines()
+	s.captureMLAIDailyBaselines(now)
 }
 
 func (s *OpenAIGatewayService) mlaiRunKeyFor(account *Account, body []byte) mlaiRunKey {
