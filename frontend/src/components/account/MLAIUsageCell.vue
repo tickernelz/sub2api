@@ -11,11 +11,15 @@
           {{ t('admin.accounts.mlaiUsage.unlimited') }}
         </span>
       </div>
-      <div class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-runs-period">
+      <div v-if="showDailyRuns" class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-runs-today">
+        <span class="font-medium text-gray-700 dark:text-gray-200" :title="t('admin.accounts.mlaiUsage.runsTodayHint')">{{ t('admin.accounts.mlaiUsage.runsToday') }}</span>
+        <span class="font-mono text-gray-900 dark:text-white">{{ dailyRunsLabel }}</span>
+      </div>
+      <div v-if="plan.runs !== undefined && plan.runs !== null" class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-runs-period">
         <span class="font-medium text-gray-700 dark:text-gray-200" :title="t('admin.accounts.mlaiUsage.runsPeriodHint')">{{ t('admin.accounts.mlaiUsage.runsThisPeriod') }}</span>
         <span class="font-mono text-gray-900 dark:text-white">{{ plan.runs ?? 0 }}</span>
       </div>
-      <div class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-daily-limit">
+      <div v-if="!showDailyRuns" class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-daily-limit">
         <span class="font-medium text-gray-700 dark:text-gray-200">{{ t('admin.accounts.mlaiUsage.dailyRunLimit') }}</span>
         <span class="font-mono text-gray-900 dark:text-white">{{ dailyRunLimitLabel }}</span>
       </div>
@@ -92,6 +96,15 @@ const planLabel = computed(() => {
 const dailyRunLimitLabel = computed(() => {
   const limit = plan.value?.daily_run_limit ?? 0
   return limit > 0 ? String(limit) : '∞'
+})
+
+const showDailyRuns = computed(() => plan.value?.daily_runs !== undefined && plan.value?.daily_runs !== null)
+
+const dailyRunsLabel = computed(() => {
+  const used = plan.value?.daily_runs
+  if (used === undefined || used === null) return '-'
+  const limit = plan.value?.daily_run_limit ?? 0
+  return limit > 0 ? `${used} / ${limit}` : String(used)
 })
 
 const creditsLabel = computed(() => {

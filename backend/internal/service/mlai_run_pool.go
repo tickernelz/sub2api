@@ -299,6 +299,7 @@ func (s *OpenAIGatewayService) sweepMLAIRuns(pool *mlaiRunPool) {
 	}
 	pool.mu.Unlock()
 	s.finishMLAIRunsAsync(finishes)
+	s.captureMLAIDailyBaselines()
 }
 
 func (s *OpenAIGatewayService) mlaiRunKeyFor(account *Account, body []byte) mlaiRunKey {
@@ -315,6 +316,7 @@ func (s *OpenAIGatewayService) mlaiRunKeyFor(account *Account, body []byte) mlai
 }
 
 func (s *OpenAIGatewayService) acquireMLAIRun(ctx context.Context, c *gin.Context, account *Account, body []byte) (*mlaiRunLease, error) {
+	s.rememberMLAIBaselineAccount(account)
 	pool := s.mlaiRunPoolInstance()
 	s.startMLAIRunSweeper(pool)
 	key := s.mlaiRunKeyFor(account, body)
@@ -388,6 +390,7 @@ func (s *OpenAIGatewayService) acquireMLAIRun(ctx context.Context, c *gin.Contex
 }
 
 func (s *OpenAIGatewayService) acquireFreshMLAIRun(ctx context.Context, c *gin.Context, account *Account, body []byte) (*mlaiRunLease, error) {
+	s.rememberMLAIBaselineAccount(account)
 	pool := s.mlaiRunPoolInstance()
 	s.startMLAIRunSweeper(pool)
 	key := s.mlaiRunKeyFor(account, body)

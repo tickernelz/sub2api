@@ -414,6 +414,8 @@ export default {
         unlimited: '无限',
         runsThisPeriod: '本周期运行次数',
         runsPeriodHint: '本计费周期开始以来已启动的运行次数',
+        runsToday: '今日运行次数',
+        runsTodayHint: '今日已启动的运行次数与每日上限，按 00:00 UTC 重置计算',
         dailyRunLimit: '每日运行上限',
         credits: '额度',
         frontier: 'Frontier 余额 {balance} / 已用 {spent}',

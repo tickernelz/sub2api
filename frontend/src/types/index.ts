@@ -1579,6 +1579,7 @@ export interface MLAIPlanInfo {
   cancel_at_period_end?: boolean
   runs?: number
   daily_run_limit?: number
+  daily_runs?: number | null
   daily_workspace_limit?: number
   credits_used?: number
   credits_bank?: number

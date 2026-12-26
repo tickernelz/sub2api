@@ -528,6 +528,7 @@ type OpenAIGatewayService struct {
 	mlaiRunsOnce                        sync.Once
 	mlaiRunsSweepOnce                   sync.Once
 	mlaiRuns                            *mlaiRunPool
+	mlaiBaselineAccounts                sync.Map
 	openaiOAuth429WindowStartUnixNano   atomic.Int64
 	openaiOAuth429WindowCount           atomic.Int64
 	openaiWSRetryMetrics                openAIWSRetryMetrics
