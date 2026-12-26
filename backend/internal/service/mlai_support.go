@@ -23,7 +23,9 @@ const (
 	mlaiUsageRunBudgetKey    = "mlai_usage_run_budget"
 	mlaiUsageTokensLeftKey   = "mlai_usage_account_tokens_left"
 	mlaiUsageBillingKey      = "mlai_usage_billing"
+	mlaiUsageBaselineKey     = "mlai_usage_daily_baseline"
 	mlaiSettingsTimeout      = 15 * time.Second
+	mlaiBaselineCaptureSpan  = 10 * time.Minute
 )
 
 func (s *AccountTestService) MLAIFetchCapabilities(ctx context.Context, account *Account) (*mlai.Capabilities, error) {
@@ -115,6 +117,7 @@ type MLAIPlanUsage struct {
 	CancelAtPeriodEnd   bool     `json:"cancel_at_period_end,omitempty"`
 	Runs                int      `json:"runs,omitempty"`
 	DailyRunLimit       int      `json:"daily_run_limit,omitempty"`
+	DailyRuns           *int     `json:"daily_runs,omitempty"`
 	DailyWorkspaceLimit int      `json:"daily_workspace_limit,omitempty"`
 	CreditsUsed         int64    `json:"credits_used,omitempty"`
 	CreditsBank         int64    `json:"credits_bank,omitempty"`
@@ -210,9 +213,15 @@ func (s *AccountUsageService) probeMLAIUsage(ctx context.Context, account *Accou
 			firstErr = err
 		}
 	} else if billing != nil {
+		now := time.Now().UTC()
 		if encoded, marshalErr := json.Marshal(billing); marshalErr == nil {
 			updates[mlaiUsageBillingKey] = string(encoded)
-			updates[mlaiUsageSampledAtKey] = time.Now().UTC().Format(time.RFC3339)
+			updates[mlaiUsageSampledAtKey] = now.Format(time.RFC3339)
+		}
+		if mlaiBaselineDue(account, now) {
+			for key, value := range mlaiBaselineUpdates(now, billing.Runs) {
+				updates[key] = value
+			}
 		}
 	}
 	if firstErr != nil && len(updates) == 0 {
@@ -264,10 +273,89 @@ func mlaiPlanUsageFromExtra(account *Account) *MLAIPlanUsage {
 		plan.FrontierSpent = parsed.Get("credits.frontier.spent").Int()
 		plan.FrontierFee = parsed.Get("credits.frontier.fee").Float()
 	}
+	if baseline := mlaiBaselineFromAccount(account); baseline != nil {
+		if used, ok := mlaiDailyRunsUsed(plan, baseline); ok {
+			plan.DailyRuns = &used
+		}
+	}
 	if plan.DefaultModel == "" && plan.Plan == "" && plan.Status == "" && len(plan.Models) == 0 && plan.SampledAt == "" && plan.RunBudget == 0 && plan.AccountTokensLeft == 0 {
 		return nil
 	}
 	return plan
+}
+
+type mlaiDailyBaseline struct {
+	ResetAt   string `json:"reset_at"`
+	Runs      int    `json:"runs"`
+	SampledAt string `json:"sampled_at"`
+}
+
+func mlaiBaselineFromAccount(account *Account) *mlaiDailyBaseline {
+	if account == nil || account.Extra == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(mlaiExtraString(account.Extra[mlaiUsageBaselineKey]))
+	if raw == "" {
+		return nil
+	}
+	parsed := gjson.Parse(raw)
+	baseline := &mlaiDailyBaseline{
+		ResetAt:   strings.TrimSpace(parsed.Get("reset_at").String()),
+		Runs:      int(parsed.Get("runs").Int()),
+		SampledAt: strings.TrimSpace(parsed.Get("sampled_at").String()),
+	}
+	if baseline.ResetAt == "" {
+		return nil
+	}
+	return baseline
+}
+
+func mlaiBaselineDay(now time.Time) time.Time {
+	utc := now.UTC()
+	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func mlaiBaselineDue(account *Account, now time.Time) bool {
+	boundary := mlaiBaselineDay(now)
+	if now.UTC().Sub(boundary) > mlaiBaselineCaptureSpan {
+		return false
+	}
+	baseline := mlaiBaselineFromAccount(account)
+	return baseline == nil || baseline.ResetAt != boundary.Format(time.RFC3339)
+}
+
+func mlaiBaselineUpdates(now time.Time, runs int) map[string]any {
+	encoded, err := json.Marshal(mlaiDailyBaseline{
+		ResetAt:   mlaiBaselineDay(now).Format(time.RFC3339),
+		Runs:      runs,
+		SampledAt: now.UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return nil
+	}
+	return map[string]any{mlaiUsageBaselineKey: string(encoded)}
+}
+
+func mlaiDailyRunsUsed(plan *MLAIPlanUsage, baseline *mlaiDailyBaseline) (int, bool) {
+	if plan == nil || baseline == nil {
+		return 0, false
+	}
+	reset, err := time.Parse(time.RFC3339, baseline.ResetAt)
+	if err != nil {
+		return 0, false
+	}
+	sampledAt, err := time.Parse(time.RFC3339, strings.TrimSpace(plan.SampledAt))
+	if err != nil || sampledAt.Before(reset) || !sampledAt.Before(reset.Add(24*time.Hour)) {
+		return 0, false
+	}
+	baselineAt, err := time.Parse(time.RFC3339, baseline.SampledAt)
+	if err != nil || sampledAt.Before(baselineAt) {
+		return 0, false
+	}
+	if plan.Runs < baseline.Runs {
+		return 0, false
+	}
+	return plan.Runs - baseline.Runs, true
 }
 
 func mlaiOptionalInt64(value gjson.Result) *int64 {

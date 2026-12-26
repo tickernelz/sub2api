@@ -40,6 +40,7 @@ func TestMLAIUsageSamplingExtraIsSchedulerNeutral(t *testing.T) {
 		"mlai_usage_default_model",
 		"mlai_usage_credits_label",
 		"mlai_usage_billing",
+		"mlai_usage_daily_baseline",
 	}
 	for _, key := range keys {
 		require.True(t, isSchedulerNeutralExtraKey(key), key)
