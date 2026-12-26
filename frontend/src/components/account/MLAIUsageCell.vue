@@ -29,6 +29,9 @@
       <div v-if="plan.period_end" class="text-[10px] text-gray-500 dark:text-gray-400" data-testid="mlai-period">
         {{ t('admin.accounts.mlaiUsage.periodEnd', { date: periodEndLabel }) }}
       </div>
+      <div v-if="sampledAtLabel" class="text-[10px] text-gray-500 dark:text-gray-400" data-testid="mlai-sampled-at">
+        {{ t('admin.accounts.mlaiUsage.sampledAt', { time: sampledAtLabel }) }}
+      </div>
     </template>
     <div v-else class="text-xs text-gray-400" :title="t('admin.accounts.mlaiUsage.noSample')">-</div>
     <div
@@ -111,6 +114,15 @@ const periodEndLabel = computed(() => {
   if (!raw) return '-'
   const parsed = new Date(raw)
   return Number.isNaN(parsed.getTime()) ? raw : parsed.toISOString().slice(0, 10)
+})
+
+const sampledAtLabel = computed(() => {
+  const raw = (plan.value?.sampled_at || '').trim()
+  if (!raw) return ''
+  const parsed = new Date(raw)
+  if (Number.isNaN(parsed.getTime())) return raw
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
 })
 
 const queryUsage = async () => {
