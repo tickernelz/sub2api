@@ -336,10 +336,11 @@ go test -tags=unit ./internal/service/ -run 'FetchOpenAIAccountModels|MetaAccoun
 
 ### J. Image input advertised for every provider
 
-The Codex model catalog (`/backend-api/codex/models`, `/v1/models?client_version=`) tells clients which models accept images. Upstream only honors the account extra key `image_input_models` and synced metadata for OpenAI, DeepSeek, OpenCode Go and Command Code, so a declared vision model on Zhipu, Kimi, MiniMax, Meta, Anthropic, Gemini or Antigravity stayed text-only (Zhafron, ZHA-134: GLM-5.4 reads images upstream).
+The Codex model catalog (`/backend-api/codex/models`, `/v1/models?client_version=`) tells clients which models accept images. Upstream honors the account extra key `image_input_models` and synced metadata for OpenAI, DeepSeek, MiniMax, OpenCode Go and Command Code, and declares Anthropic by name; the fork keeps the declaration and synced-metadata branches for every platform (Zhipu, Kimi, Meta, Grok, Anthropic and any other) so a declared vision model on them is not text-only (Zhafron, ZHA-134: GLM-5.4 reads images upstream).
 
 - `groupCodexModelSupportsImageInput` has no platform allowlist; every account that serves the model decides.
-- `accountCodexModelSupportsImageInput`: providers outside the OpenAI-family and Grok branches answer from `image_input_models` first, then the synced `upstream_model_metadata` input modalities (models.dev or the upstream list), else text only. Grok also honors the declaration before its official-host list.
+- `accountCodexModelSupportsImageInput`: platforms outside the upstream branches answer from `image_input_models` first, then the synced `upstream_model_metadata` input modalities (models.dev or the upstream list), else text only. Grok also honors the declaration before its official-host list. Anthropic keeps the declaration and metadata branches, then the Claude name fallback.
+- MiniMax follows upstream: official hosts (`api.minimax.io`, `api.minimax.cn`, `api.minimaxi.com`, `api-us.minimax.io`) advertise the documented MiniMax Codex vision models (`officialMiniMaxCodexImageInput`); a relay endpoint stays text-only unless it declares `image_input_models` or synced metadata. The image-input manifest test pins both cases.
 - Gateway forwarding never strips images by platform; the catalog is the only capability gate in sub2api. A text-only upstream model (for example `glm-5.3`) is rejected by the upstream itself.
 
 Declare a model the registry does not know yet through the admin account API: `extra.image_input_models: ["glm-5.4"]`.
