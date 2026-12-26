@@ -189,6 +189,7 @@ export default {
         credits: 'Credits',
         frontier: 'Frontier {balance} bal / {spent} spent',
         periodEnd: 'Period ends {date}',
+        sampledAt: 'Sampled {time}',
         noSample: 'No plan snapshot yet — press Query, or let the gateway send one run',
         activeSampled: 'Queried',
         queryTooltip: 'Read the current ML.ai plan, credits and run usage from the billing endpoint',
