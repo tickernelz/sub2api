@@ -80,7 +80,7 @@
   <svg v-else-if="platform === 'meta'" :class="sizeClass" viewBox="0 0 24 24" fill="currentColor">
     <path d="M12 10.4c1.2-2.3 2.6-3.6 4.1-3.6 2 0 3.6 2 3.6 5.2 0 3.1-1.6 5.2-3.6 5.2-1.5 0-2.9-1.3-4.1-3.6-1.2 2.3-2.6 3.6-4.1 3.6-2 0-3.6-2.1-3.6-5.2C4.3 8.8 5.9 6.8 7.9 6.8c1.5 0 2.9 1.3 4.1 3.6z" />
   </svg>
-  <svg v-else-if="platform === 'mlai'" :class="sizeClass" viewBox="5.5 10.5 21 11" fill="currentColor">
+  <svg v-else-if="platform === 'mlai'" :class="sizeClass" viewBox="5.5 10.5 21 11" fill="currentColor" aria-hidden="true">
     <path
       transform="translate(6 6) scale(1.25)"
       d="M5.68 5.792 7.345 7.75 5.681 9.708a2.75 2.75 0 1 1 0-3.916ZM8 6.978 6.416 5.113l-.014-.015a3.75 3.75 0 1 0 0 5.304l.014-.015L8 8.522l1.584 1.865.014.015a3.75 3.75 0 1 0 0-5.304l-.014.015zm.656.772 1.663-1.958a2.75 2.75 0 1 1 0 3.916z"
