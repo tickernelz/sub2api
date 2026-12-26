@@ -14,6 +14,9 @@ const (
 	CodeBillingLimit     = "billing_limit"
 	CodeSignInRequired   = "sign_in_required"
 	CodeRunTokenInvalid  = "run_token_invalid"
+	CodeRunLimitReached  = "limit_reached"
+	CodeRunStepLimit     = "step_limit"
+	CodeRunBudgetLimit   = "budget_exceeded"
 	CodeNotConfigured    = "not_configured"
 )
 
@@ -74,4 +77,12 @@ func StatusCode(err error) int {
 		return apiErr.Status
 	}
 	return 0
+}
+
+func IsRunLimitCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case CodeRunLimitReached, CodeRunStepLimit, CodeRunBudgetLimit, "step_limit_reached", "budget_limit":
+		return true
+	}
+	return false
 }

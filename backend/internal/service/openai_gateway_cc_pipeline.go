@@ -252,7 +252,7 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 		mlaiLease = lease
 		gatewayURL, urlErr := mlai.ChatCompletionsURL(lease.entry.run.Gateway)
 		if urlErr != nil {
-			s.evictMLAIRunLease(lease)
+			s.evictMLAIRunLease(lease, false)
 			mlaiLease = nil
 			return nil, urlErr
 		}
@@ -332,11 +332,15 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 		if sendErr != nil {
 			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, sendErr, false)
 		}
-		if mlaiLease == nil || !s.mlaiRunRejected(resp) {
+		if mlaiLease == nil {
+			break
+		}
+		rejection := s.mlaiRunRejection(resp)
+		if rejection == mlaiRunRejectedNone {
 			break
 		}
 		if attempt == 0 {
-			s.evictMLAIRunLease(mlaiLease)
+			s.evictMLAIRunLease(mlaiLease, rejection == mlaiRunRejectedLimit)
 			mlaiLease = nil
 			_ = resp.Body.Close()
 			fresh, freshErr := s.acquireFreshMLAIRun(ctx, c, account, mlaiOriginalBody)
@@ -346,7 +350,7 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 			mlaiLease = fresh
 			gatewayURL, urlErr := mlai.ChatCompletionsURL(fresh.entry.run.Gateway)
 			if urlErr != nil {
-				s.evictMLAIRunLease(fresh)
+				s.evictMLAIRunLease(fresh, false)
 				mlaiLease = nil
 				return nil, urlErr
 			}
@@ -355,7 +359,7 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 			targetURL = gatewayURL
 			continue
 		}
-		s.evictMLAIRunLease(mlaiLease)
+		s.evictMLAIRunLease(mlaiLease, rejection == mlaiRunRejectedLimit)
 		mlaiLease = nil
 		break
 	}
