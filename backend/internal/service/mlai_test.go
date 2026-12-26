@@ -102,7 +102,7 @@ func TestMLAIRunFinishRecordsStreamedUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, wrapped.Close())
 	seenUsage := <-seenCh
-	require.Equal(t, 59, seenUsage.Tokens)
+	require.Equal(t, 89, seenUsage.Tokens)
 	require.Equal(t, 1, seenUsage.Calls)
 	payload := <-finishCh
 	require.Contains(t, payload, "action")
@@ -110,7 +110,7 @@ func TestMLAIRunFinishRecordsStreamedUsage(t *testing.T) {
 	require.Equal(t, "completed", payload["state"])
 	usage, ok := payload["usage"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, float64(59), usage["tokens"])
+	require.Equal(t, float64(89), usage["tokens"])
 	require.Equal(t, float64(1), usage["calls"])
 }
 
@@ -289,7 +289,7 @@ func TestMLAIGatewayRoundTripStartChatFinish(t *testing.T) {
 		finishBody := gjson.ParseBytes(upstreamBodies[2])
 		require.Equal(t, "finish", finishBody.Get("action").String())
 		require.Equal(t, "completed", finishBody.Get("state").String())
-		require.Equal(t, float64(59), finishBody.Get("usage.tokens").Float())
+		require.Equal(t, float64(89), finishBody.Get("usage.tokens").Float())
 		require.Equal(t, float64(1), finishBody.Get("usage.calls").Float())
 
 		require.Equal(t, 59, result.Usage.InputTokens+result.Usage.OutputTokens)
@@ -670,7 +670,7 @@ func TestMLAIRunResponseBodyReportsCompletedForBufferedJSON(t *testing.T) {
 	require.NoError(t, body.Close())
 	usage := <-usageCh
 	require.Equal(t, "completed", <-stateCh)
-	require.Equal(t, 59, usage.Tokens)
+	require.Equal(t, 89, usage.Tokens)
 	require.Equal(t, 1, usage.Calls)
 }
 

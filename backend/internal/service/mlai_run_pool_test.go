@@ -199,10 +199,10 @@ func TestMLAIRunPoolReusesOneRunAcrossRequests(t *testing.T) {
 	require.Equal(t, "mlrun_1", finishes[0].token)
 	require.Equal(t, "completed", finishes[0].state)
 	require.Equal(t, 5, int(finishes[0].calls))
-	require.Equal(t, 5*59, int(finishes[0].tokens))
+	require.Equal(t, 5*61, int(finishes[0].tokens))
 }
 
-func TestMLAIRunPoolIsolatesAccountModelAndSession(t *testing.T) {
+func TestMLAIRunPoolSharesRunAcrossSessionsAndIsolatesAccountAndModel(t *testing.T) {
 	upstream := newMLAIPoolUpstream()
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
 	acctA := mlaiPoolAccount(302, "mlai-a")
@@ -212,22 +212,21 @@ func TestMLAIRunPoolIsolatesAccountModelAndSession(t *testing.T) {
 	mlaiPoolForward(t, svc, acctA, "sess-b", "pixis-opus", "hello")
 	mlaiPoolForward(t, svc, acctA, "sess-a", "pixis", "hello")
 	mlaiPoolForward(t, svc, acctB, "sess-a", "pixis-opus", "hello")
-	mlaiPoolForward(t, svc, acctA, "sess-a", "pixis-opus", "hello")
+	mlaiPoolForward(t, svc, acctA, "sess-b", "pixis-opus", "hello")
 	waitMLAIRunReleases(t, svc)
 	starts, chats, _ := upstream.counts()
-	require.Equal(t, 4, starts)
+	require.Equal(t, 3, starts)
 	require.Equal(t, 6, chats)
 	svc.CloseMLAIRuns()
-	finishes := waitMLAIRunFinishes(t, upstream, 4)
-	require.Len(t, finishes, 4)
+	finishes := waitMLAIRunFinishes(t, upstream, 3)
+	require.Len(t, finishes, 3)
 	byToken := map[string]mlaiPoolFinish{}
 	for _, finish := range finishes {
 		byToken[finish.token] = finish
 	}
-	require.Equal(t, 3, int(byToken["mlrun_1"].calls))
+	require.Equal(t, 4, int(byToken["mlrun_1"].calls))
 	require.Equal(t, 1, int(byToken["mlrun_2"].calls))
 	require.Equal(t, 1, int(byToken["mlrun_3"].calls))
-	require.Equal(t, 1, int(byToken["mlrun_4"].calls))
 }
 
 func TestMLAIRunPoolCapsInflightPerRun(t *testing.T) {
@@ -335,6 +334,7 @@ func TestMLAIRunPoolRetiresBudgetFullRun(t *testing.T) {
 	}
 	require.Equal(t, int(mlaiRunTokenBudgetCap), int(byToken["mlrun_1"].tokens))
 	require.Equal(t, 1, int(byToken["mlrun_1"].calls))
+	require.Equal(t, "limited", byToken["mlrun_1"].state)
 }
 
 func TestMLAIRunPoolRetriesRejectedRunOnce(t *testing.T) {
@@ -381,7 +381,54 @@ func TestMLAIRunPoolRetriesRejectedRunOnce(t *testing.T) {
 			}
 			require.Equal(t, "completed", byToken["mlrun_2"].state)
 			require.Equal(t, 1, int(byToken["mlrun_2"].calls))
-			require.Equal(t, 59, int(byToken["mlrun_2"].tokens))
+			require.Equal(t, 61, int(byToken["mlrun_2"].tokens))
+		})
+	}
+}
+
+func TestMLAIRunPoolRetriesRunLimitOnce(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "budget exhausted", status: http.StatusBadRequest, body: `{"error":{"type":"budget_exceeded","message":"run budget exhausted"}}`},
+		{name: "step limit", status: http.StatusBadRequest, body: `{"error":{"code":"step_limit","message":"step limit reached"}}`},
+		{name: "limit reached", status: http.StatusBadRequest, body: `{"code":"limit_reached"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := newMLAIPoolUpstream()
+			upstream.chatFunc = func(call int) *http.Response {
+				if call == 1 {
+					return mlaiJSONResponse(tc.status, tc.body)
+				}
+				return mlaiPoolSSEStream(59)
+			}
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+			account := mlaiPoolAccount(316, "mlai-limit-retry")
+			c, rec, body := mlaiPoolContext(t, "sess-limit-retry", "pixis-opus", "hello")
+			result, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Contains(t, rec.Body.String(), "PONG")
+			waitMLAIRunReleases(t, svc)
+			starts, chats, _ := upstream.counts()
+			require.Equal(t, 2, starts)
+			require.Equal(t, 2, chats)
+			require.Equal(t, []string{"mlrun_1", "mlrun_2"}, upstream.chatsSnapshot())
+			oldFinishes := waitMLAIRunFinishes(t, upstream, 1)
+			require.Equal(t, "mlrun_1", oldFinishes[0].token)
+			require.Equal(t, "limited", oldFinishes[0].state)
+			svc.CloseMLAIRuns()
+			finishes := waitMLAIRunFinishes(t, upstream, 2)
+			byToken := map[string]mlaiPoolFinish{}
+			for _, finish := range finishes {
+				byToken[finish.token] = finish
+			}
+			require.Equal(t, "completed", byToken["mlrun_2"].state)
+			require.Equal(t, 1, int(byToken["mlrun_2"].calls))
+			require.Equal(t, 61, int(byToken["mlrun_2"].tokens))
 		})
 	}
 }
@@ -562,8 +609,18 @@ func TestMLAIRunPoolFinishStateReflectsOutcome(t *testing.T) {
 	svc.releaseMLAIRun(lease, "stopped", mlai.FinishUsage{Tokens: 7, Calls: 1})
 	svc.CloseMLAIRuns()
 	finishes := waitMLAIRunFinishes(t, upstream, 1)
-	require.Equal(t, "stopped", finishes[0].state)
+	require.Equal(t, "completed", finishes[0].state)
 	require.Equal(t, 7, int(finishes[0].tokens))
+
+	upstreamStopped := newMLAIPoolUpstream()
+	svcStopped := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstreamStopped}
+	cStopped, _, bodyStopped := mlaiPoolContext(t, "sess-stopped", "pixis-opus", "hello")
+	stopped, err := svcStopped.acquireMLAIRun(context.Background(), cStopped, account, bodyStopped)
+	require.NoError(t, err)
+	svcStopped.releaseMLAIRun(stopped, "stopped", mlai.FinishUsage{})
+	svcStopped.CloseMLAIRuns()
+	finishesStopped := waitMLAIRunFinishes(t, upstreamStopped, 1)
+	require.Equal(t, "stopped", finishesStopped[0].state)
 
 	upstream2 := newMLAIPoolUpstream()
 	svc2 := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream2}
@@ -578,35 +635,83 @@ func TestMLAIRunPoolFinishStateReflectsOutcome(t *testing.T) {
 	require.Len(t, after, 1)
 }
 
+func TestMLAIRunWeightedTokens(t *testing.T) {
+	cases := []struct {
+		name  string
+		usage string
+		want  int
+	}{
+		{name: "prompt and completion", usage: `{"prompt_tokens":44,"completion_tokens":15,"total_tokens":59}`, want: 89},
+		{name: "cached prompt", usage: `{"prompt_tokens":24,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":20},"total_tokens":34}`, want: 38},
+		{name: "flat cached key", usage: `{"prompt_tokens":10,"completion_tokens":0,"cached_tokens":5}`, want: 6},
+		{name: "total only", usage: `{"total_tokens":59}`, want: 59},
+		{name: "empty", usage: `{}`, want: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, mlaiWeightedTokens(gjson.Parse(tc.usage)))
+		})
+	}
+}
+
 func TestMLAIRunRejectedKeepsErrorBody(t *testing.T) {
 	svc := &OpenAIGatewayService{}
 	cases := []struct {
 		status int
 		body   string
-		want   bool
+		want   string
 	}{
-		{status: http.StatusConflict, body: `{"error":"run finished"}`, want: true},
-		{status: http.StatusUnauthorized, body: `{"code":"run_token_invalid"}`, want: true},
-		{status: http.StatusForbidden, body: `{"error":{"code":"run_token_invalid"}}`, want: true},
-		{status: http.StatusUnauthorized, body: `{"error":{"code":"sign_in_required"}}`, want: false},
-		{status: http.StatusBadRequest, body: `{"error":"bad"}`, want: false},
-		{status: http.StatusInternalServerError, body: `{"code":"run_token_invalid"}`, want: false},
+		{status: http.StatusConflict, body: `{"error":"run finished"}`, want: mlaiRunRejectedError},
+		{status: http.StatusUnauthorized, body: `{"code":"run_token_invalid"}`, want: mlaiRunRejectedError},
+		{status: http.StatusForbidden, body: `{"error":{"code":"run_token_invalid"}}`, want: mlaiRunRejectedError},
+		{status: http.StatusBadRequest, body: `{"error":{"type":"budget_exceeded"}}`, want: mlaiRunRejectedLimit},
+		{status: http.StatusBadRequest, body: `{"error":{"code":"step_limit"}}`, want: mlaiRunRejectedLimit},
+		{status: http.StatusBadRequest, body: `{"code":"limit_reached"}`, want: mlaiRunRejectedLimit},
+		{status: http.StatusUnauthorized, body: `{"error":{"code":"sign_in_required"}}`, want: mlaiRunRejectedNone},
+		{status: http.StatusBadRequest, body: `{"error":"bad"}`, want: mlaiRunRejectedNone},
+		{status: http.StatusInternalServerError, body: `{"code":"run_token_invalid"}`, want: mlaiRunRejectedNone},
 	}
 	for _, tc := range cases {
 		resp := mlaiJSONResponse(tc.status, tc.body)
-		require.Equal(t, tc.want, svc.mlaiRunRejected(resp))
+		require.Equal(t, tc.want, svc.mlaiRunRejection(resp))
+		require.Equal(t, tc.want != mlaiRunRejectedNone, svc.mlaiRunRejected(resp))
 		raw, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.Equal(t, tc.body, string(raw))
 	}
 }
 
+func TestMLAIRunPoolRetiresRunAtRequestCap(t *testing.T) {
+	upstream := newMLAIPoolUpstream()
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	account := mlaiPoolAccount(317, "mlai-request-cap")
+	c, _, body := mlaiPoolContext(t, "sess-cap", "pixis-opus", "hello")
+	for i := 0; i < mlaiRunMaxRequests; i++ {
+		lease, err := svc.acquireMLAIRun(context.Background(), c, account, body)
+		require.NoError(t, err)
+		require.Equal(t, "mlrun_1", lease.entry.run.Token)
+		svc.releaseMLAIRun(lease, "completed", mlai.FinishUsage{Tokens: 1, Calls: 1})
+	}
+	next, err := svc.acquireMLAIRun(context.Background(), c, account, body)
+	require.NoError(t, err)
+	require.Equal(t, "mlrun_2", next.entry.run.Token)
+	starts, _, _ := upstream.counts()
+	require.Equal(t, 2, starts)
+	oldFinishes := waitMLAIRunFinishes(t, upstream, 1)
+	require.Equal(t, "mlrun_1", oldFinishes[0].token)
+	require.Equal(t, "limited", oldFinishes[0].state)
+	require.Equal(t, mlaiRunMaxRequests, int(oldFinishes[0].calls))
+	svc.releaseMLAIRun(next, "completed", mlai.FinishUsage{Tokens: 1, Calls: 1})
+	svc.CloseMLAIRuns()
+	waitMLAIRunFinishes(t, upstream, 2)
+}
+
 func TestMLAIRunPoolEvictsLeastRecentlyUsedBeyondOpenLimit(t *testing.T) {
 	upstream := newMLAIPoolUpstream()
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
-	account := mlaiPoolAccount(311, "mlai-lru")
 	for i := 0; i < mlaiRunMaxOpen+1; i++ {
-		c, _, body := mlaiPoolContext(t, fmt.Sprintf("sess-%02d", i), "pixis-opus", "hello")
+		c, _, body := mlaiPoolContext(t, "sess-lru", "pixis-opus", "hello")
+		account := mlaiPoolAccount(int64(500+i), fmt.Sprintf("mlai-lru-%02d", i))
 		lease, err := svc.acquireMLAIRun(context.Background(), c, account, body)
 		require.NoError(t, err)
 		svc.releaseMLAIRun(lease, "completed", mlai.FinishUsage{Tokens: 1, Calls: 1})
