@@ -519,7 +519,7 @@ func (s *OpenAIGatewayService) applyMLAIRunLeaseResponse(lease *mlaiRunLease, re
 		s.releaseMLAIRun(lease, "error", mlai.FinishUsage{})
 		return
 	}
-	resp.Body = newMLAIRunResponseBody(resp.Body, func(state string, usage mlai.FinishUsage) {
+	resp.Body = newMLAIRunResponseBody(resp.Body, nil).withRelease(func(state string, usage mlai.FinishUsage) {
 		s.releaseMLAIRun(lease, state, usage)
 	})
 }

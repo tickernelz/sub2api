@@ -332,6 +332,7 @@ type mlaiRunResponseBody struct {
 	pending     []byte
 	usage       mlai.FinishUsage
 	onClose     func(string, mlai.FinishUsage)
+	onRelease   func(string, mlai.FinishUsage)
 	once        sync.Once
 	sawError    bool
 	sawTerminal bool
@@ -341,6 +342,11 @@ type mlaiRunResponseBody struct {
 
 func newMLAIRunResponseBody(source io.ReadCloser, onClose func(string, mlai.FinishUsage)) *mlaiRunResponseBody {
 	return &mlaiRunResponseBody{source: source, reader: bufio.NewReader(source), onClose: onClose}
+}
+
+func (b *mlaiRunResponseBody) withRelease(onRelease func(string, mlai.FinishUsage)) *mlaiRunResponseBody {
+	b.onRelease = onRelease
+	return b
 }
 
 func mlaiWeightedTokens(usage gjson.Result) int {
@@ -399,8 +405,12 @@ func (b *mlaiRunResponseBody) Close() error {
 	err := b.source.Close()
 	b.once.Do(func() {
 		b.finalizeBufferedJSON()
+		state, usage := b.finishState(), b.usage
+		if b.onRelease != nil {
+			b.onRelease(state, usage)
+		}
 		if b.onClose != nil {
-			go b.onClose(b.finishState(), b.usage)
+			go b.onClose(state, usage)
 		}
 	})
 	return err

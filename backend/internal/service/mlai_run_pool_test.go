@@ -495,6 +495,30 @@ func TestMLAIRunPoolDoesNotRetryOtherUpstreamErrors(t *testing.T) {
 	}
 }
 
+func TestMLAIRunLeaseReleasesOnResponseClose(t *testing.T) {
+	upstream := newMLAIPoolUpstream()
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	account := mlaiPoolAccount(314, "mlai-close")
+	c, _, body := mlaiPoolContext(t, "sess-close", "pixis-opus", "hello")
+	lease, err := svc.acquireMLAIRun(context.Background(), c, account, body)
+	require.NoError(t, err)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader("data: {\"choices\":[{\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":59}}\n\ndata: [DONE]\n\n")),
+	}
+	svc.applyMLAIRunLeaseResponse(lease, resp)
+	_, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	pool := svc.mlaiRunPoolInstance()
+	pool.mu.Lock()
+	inflight := lease.entry.inflight
+	pool.mu.Unlock()
+	require.Zero(t, inflight)
+	svc.CloseMLAIRuns()
+}
+
 func TestMLAIRunPoolReusesRunAfterUpstreamError(t *testing.T) {
 	upstream := newMLAIPoolUpstream()
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}

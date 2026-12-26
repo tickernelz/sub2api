@@ -657,6 +657,21 @@ func jsonQuote(value string) string {
 	return string(encoded)
 }
 
+func TestMLAIRunResponseBodyReleasesLeaseBeforeCloseReturns(t *testing.T) {
+	blocker := make(chan struct{})
+	defer close(blocker)
+	released := false
+	body := newMLAIRunResponseBody(io.NopCloser(strings.NewReader("data: [DONE]\n\n")), func(string, mlai.FinishUsage) {
+		<-blocker
+	}).withRelease(func(string, mlai.FinishUsage) {
+		released = true
+	})
+	_, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+	require.True(t, released)
+}
+
 func TestMLAIRunResponseBodyReportsCompletedForBufferedJSON(t *testing.T) {
 	payload := `{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":"PONG"},"finish_reason":"stop"}],"usage":{"prompt_tokens":44,"completion_tokens":15,"total_tokens":59}}`
 	stateCh := make(chan string, 1)
