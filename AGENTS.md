@@ -431,6 +431,7 @@ Features removed because upstream now ships an equivalent with the same behavior
 
 - **OpenAI Responses input metadata stripping** (entry E): superseded by upstream `normalizeOpenAIResponsesRejectedFieldRetryBody`; the fork no longer carries proactive stripping.
 - **Frontend audit advisory bump** (`fix(frontend): resolve high-severity audit advisories`): upstream `16ce1caeb` raises the same advisories (axios `^1.21.0`, `es-toolkit@<1.53.1: ^1.53.1`); both lockfiles resolve axios `1.23.0` and es-toolkit `1.54.0`, so replaying the fork commit would only fight the upstream override specifier. Do not reintroduce fork-only audit bumps while upstream keeps the advisories fixed.
+- **`vue-i18n` / `@intlify/message-compiler` override carry-over**: upstream `6f13ef21c` already ships `vue-i18n ^11.4.25` and `@intlify/message-compiler 11.4.25`. `frontend/package.json` and `frontend/pnpm-lock.yaml` are byte-identical to upstream, so no separate dependency override is needed after a sync.
 
 ## 3. Upstream and workflow divergence
 
