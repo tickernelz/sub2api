@@ -10,10 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/mlai"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
 )
 
 const (
@@ -159,6 +161,45 @@ func (p *mlaiRunPool) removeEntryLocked(entry *mlaiRunEntry) *mlaiRunFinish {
 		p.entries[entry.key] = kept
 	}
 	return p.detachLocked(entry, false)
+}
+
+func (p *mlaiRunPool) startReasonLocked(key mlaiRunKey, now time.Time) string {
+	if strings.HasPrefix(key.session, "mlai-request:") {
+		return "no_session_id"
+	}
+	list := p.entries[key]
+	if len(list) == 0 {
+		return "new_session"
+	}
+	var inflightFull, budgetCap, expiryMargin, idleTTL, closed bool
+	for _, entry := range list {
+		switch {
+		case entry.closed:
+			closed = true
+		case entry.tokensUsed >= mlaiRunTokenBudgetCap:
+			budgetCap = true
+		case !entry.expiresAt.IsZero() && entry.expiresAt.Sub(now) <= mlaiRunReuseExpiryMargin:
+			expiryMargin = true
+		case entry.inflight >= mlaiRunMaxInflight:
+			inflightFull = true
+		case !entry.reusable(now):
+			idleTTL = true
+		}
+	}
+	switch {
+	case inflightFull:
+		return "inflight_full"
+	case budgetCap:
+		return "budget_cap"
+	case expiryMargin:
+		return "expiry_margin"
+	case idleTTL:
+		return "idle_ttl"
+	case closed:
+		return "closed"
+	default:
+		return "unknown"
+	}
 }
 
 func (p *mlaiRunPool) pickLocked(key mlaiRunKey, now time.Time) *mlaiRunEntry {
@@ -312,6 +353,7 @@ func (s *OpenAIGatewayService) acquireMLAIRun(ctx context.Context, c *gin.Contex
 			pool.mu.Unlock()
 			return nil, errMLAIRunPoolClosed
 		}
+		reason := pool.startReasonLocked(key, now)
 		stale := pool.retireStaleForKeyLocked(key, now)
 		if entry := pool.pickLocked(key, now); entry != nil {
 			entry.inflight++
@@ -370,6 +412,7 @@ func (s *OpenAIGatewayService) acquireMLAIRun(ctx context.Context, c *gin.Contex
 		if err != nil {
 			return nil, err
 		}
+		logger.L().Info("mlai_run_pool_start", zap.Int64("account_id", key.accountID), zap.String("model", key.model), zap.String("session", key.session), zap.String("reason", reason))
 		return lease, nil
 	}
 }
@@ -400,6 +443,7 @@ func (s *OpenAIGatewayService) acquireFreshMLAIRun(ctx context.Context, c *gin.C
 	extra := pool.evictExcessLocked()
 	pool.mu.Unlock()
 	s.finishMLAIRunsAsync(extra)
+	logger.L().Info("mlai_run_pool_start", zap.Int64("account_id", key.accountID), zap.String("model", key.model), zap.String("session", key.session), zap.String("reason", "rejected_retry"))
 	return &mlaiRunLease{pool: pool, entry: entry}, nil
 }
 
@@ -577,6 +621,7 @@ func (s *OpenAIGatewayService) CloseMLAIRuns() {
 	if len(finishes) == 0 {
 		return
 	}
+	logger.L().Info("mlai_run_pool_close", zap.Int("open_runs", len(finishes)))
 	var wg sync.WaitGroup
 	for _, finish := range finishes {
 		wg.Add(1)

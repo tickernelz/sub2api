@@ -631,3 +631,31 @@ func TestMLAIRunPoolEvictsLeastRecentlyUsedBeyondOpenLimit(t *testing.T) {
 	all := waitMLAIRunFinishes(t, upstream, mlaiRunMaxOpen+1)
 	require.Len(t, all, mlaiRunMaxOpen+1)
 }
+
+func TestMLAIRunPoolStartReasonClassification(t *testing.T) {
+	base := time.Now()
+	pool := newMLAIRunPool()
+	pool.now = func() time.Time { return base }
+	entryWith := func(key mlaiRunKey, mutate func(*mlaiRunEntry)) {
+		entry := &mlaiRunEntry{key: key, lastUsed: base, expiresAt: base.Add(12 * time.Hour)}
+		if mutate != nil {
+			mutate(entry)
+		}
+		pool.addLocked(entry)
+	}
+	key := func(session string) mlaiRunKey {
+		return mlaiRunKey{accountID: 301, model: "pixis-opus", session: session}
+	}
+	require.Equal(t, "no_session_id", pool.startReasonLocked(key("mlai-request:abc"), base))
+	require.Equal(t, "new_session", pool.startReasonLocked(key("fresh"), base))
+	entryWith(key("inflight"), func(e *mlaiRunEntry) { e.inflight = mlaiRunMaxInflight })
+	require.Equal(t, "inflight_full", pool.startReasonLocked(key("inflight"), base))
+	entryWith(key("budget"), func(e *mlaiRunEntry) { e.tokensUsed = mlaiRunTokenBudgetCap })
+	require.Equal(t, "budget_cap", pool.startReasonLocked(key("budget"), base))
+	entryWith(key("expiry"), func(e *mlaiRunEntry) { e.expiresAt = base.Add(5 * time.Minute) })
+	require.Equal(t, "expiry_margin", pool.startReasonLocked(key("expiry"), base))
+	entryWith(key("idle"), func(e *mlaiRunEntry) { e.lastUsed = base.Add(-mlaiRunIdleTTL - time.Minute) })
+	require.Equal(t, "idle_ttl", pool.startReasonLocked(key("idle"), base))
+	entryWith(key("closed"), func(e *mlaiRunEntry) { e.closed = true })
+	require.Equal(t, "closed", pool.startReasonLocked(key("closed"), base))
+}
