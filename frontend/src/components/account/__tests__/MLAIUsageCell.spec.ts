@@ -87,6 +87,35 @@ describe('MLAIUsageCell', () => {
     expect(sampled.text()).toContain('2026-12-26')
   })
 
+  it('shows runs used today against the daily limit next to the period total', async () => {
+    getUsage.mockResolvedValue({
+      ...usage(),
+      mlai_plan: { ...plan(), daily_runs: 192 }
+    })
+    const wrapper = mount(MLAIUsageCell, { props: { account: account() } })
+    await flushPromises()
+
+    const today = wrapper.get('[data-testid="mlai-runs-today"]')
+    expect(today.text()).toContain('admin.accounts.mlaiUsage.runsToday')
+    expect(today.text()).toContain('192 / 300')
+    const period = wrapper.get('[data-testid="mlai-runs-period"]')
+    expect(period.text()).toContain('admin.accounts.mlaiUsage.runsThisPeriod')
+    expect(period.text()).toContain('638')
+    expect(wrapper.find('[data-testid="mlai-daily-limit"]').exists()).toBe(false)
+  })
+
+  it('renders today runs without a denominator when the daily limit is unlimited', async () => {
+    getUsage.mockResolvedValue({
+      ...usage(),
+      mlai_plan: { ...plan(), daily_run_limit: 0, daily_runs: 5 }
+    })
+    const wrapper = mount(MLAIUsageCell, { props: { account: account() } })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="mlai-runs-today"]').text()).toContain('5')
+    expect(wrapper.get('[data-testid="mlai-runs-today"]').text()).not.toContain('/')
+  })
+
   it('renders an unlimited daily limit without a numerator', async () => {
     getUsage.mockResolvedValue({
       ...usage(),

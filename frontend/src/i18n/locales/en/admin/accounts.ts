@@ -185,6 +185,8 @@ export default {
         unlimited: 'Unlimited',
         runsThisPeriod: 'Runs this period',
         runsPeriodHint: 'Runs started since the billing period began',
+        runsToday: 'Runs today',
+        runsTodayHint: 'Runs started today against the daily limit, counted from the 00:00 UTC reset',
         dailyRunLimit: 'Daily run limit',
         credits: 'Credits',
         frontier: 'Frontier {balance} bal / {spent} spent',
