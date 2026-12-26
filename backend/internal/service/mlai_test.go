@@ -714,3 +714,28 @@ func TestMLAIRunResponseBodyStillFinishesWhenSourceCloseFails(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "error", <-state)
 }
+
+func TestMLAIPassiveUsageReadsBillingSnapshot(t *testing.T) {
+	account := &Account{
+		ID:       81,
+		Platform: PlatformMLAI,
+		Type:     AccountTypeOAuth,
+		Status:   StatusActive,
+		Extra: map[string]any{
+			mlaiUsageSampledAtKey: "2026-12-23T16:52:52Z",
+			mlaiUsageBillingKey:   `{"plan":"infinite","status":"trialing","trial":{"active":true},"runs":2,"periodStart":"2026-12-23T14:38:05+00:00","periodEnd":"2026-12-30T14:38:05+00:00","dailyLimits":{"run_start":300,"workspace_create":40},"credits":{"used":0,"bank":25}}`,
+		},
+	}
+	svc := &AccountUsageService{
+		accountRepo:  &metaAccountRepoStub{account: account},
+		usageLogRepo: &usageBatchLogRepoStub{},
+		cache:        NewUsageCache(),
+	}
+	usage, err := svc.getPassiveUsageForAccount(context.Background(), account)
+	require.NoError(t, err)
+	require.Equal(t, "passive", usage.Source)
+	require.NotNil(t, usage.MLAIPlan)
+	require.Equal(t, 2, usage.MLAIPlan.Runs)
+	require.Equal(t, 300, usage.MLAIPlan.DailyRunLimit)
+	require.Equal(t, int64(25), usage.MLAIPlan.CreditsBank)
+}
