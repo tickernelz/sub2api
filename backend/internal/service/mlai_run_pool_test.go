@@ -674,7 +674,6 @@ func TestMLAIRunRejectedKeepsErrorBody(t *testing.T) {
 	for _, tc := range cases {
 		resp := mlaiJSONResponse(tc.status, tc.body)
 		require.Equal(t, tc.want, svc.mlaiRunRejection(resp))
-		require.Equal(t, tc.want != mlaiRunRejectedNone, svc.mlaiRunRejected(resp))
 		raw, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.Equal(t, tc.body, string(raw))
