@@ -11,9 +11,13 @@
           {{ t('admin.accounts.mlaiUsage.unlimited') }}
         </span>
       </div>
-      <div class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-run-limit">
-        <span class="font-medium text-gray-700 dark:text-gray-200">{{ t('admin.accounts.mlaiUsage.runsToday') }}</span>
-        <span class="font-mono text-gray-900 dark:text-white">{{ plan.runs ?? 0 }}/{{ dailyRunLimitLabel }}</span>
+      <div class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-runs-period">
+        <span class="font-medium text-gray-700 dark:text-gray-200" :title="t('admin.accounts.mlaiUsage.runsPeriodHint')">{{ t('admin.accounts.mlaiUsage.runsThisPeriod') }}</span>
+        <span class="font-mono text-gray-900 dark:text-white">{{ plan.runs ?? 0 }}</span>
+      </div>
+      <div class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-daily-limit">
+        <span class="font-medium text-gray-700 dark:text-gray-200">{{ t('admin.accounts.mlaiUsage.dailyRunLimit') }}</span>
+        <span class="font-mono text-gray-900 dark:text-white">{{ dailyRunLimitLabel }}</span>
       </div>
       <div class="flex flex-wrap items-baseline gap-1 text-[11px]" data-testid="mlai-credits">
         <span class="font-medium text-gray-700 dark:text-gray-200">{{ t('admin.accounts.mlaiUsage.credits') }}</span>
