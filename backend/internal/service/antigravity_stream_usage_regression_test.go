@@ -34,7 +34,7 @@ func TestAntigravityStreamCumulativeUsage(t *testing.T) {
 			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 			Body:       io.NopCloser(strings.NewReader(stream)),
 		}
-		res, err := streamGeminiSSEAsClaude(c, resp, time.Now(), "gemini-2.5-flash", &config.Config{}, func(string) {}, antigravity.ResponseTransformOptions{})
+		res, err := streamGeminiSSEAsClaude(c, resp, time.Now(), "gemini-2.5-flash", &config.Config{}, func(string) {}, antigravity.ResponseTransformOptions{}, nil)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Equal(t, 80, res.usage.InputTokens)
