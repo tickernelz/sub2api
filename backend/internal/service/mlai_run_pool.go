@@ -454,7 +454,6 @@ func (s *OpenAIGatewayService) releaseMLAIRun(lease *mlaiRunLease, state string,
 		switch state {
 		case "error":
 			entry.hadError = true
-			entry.closed = true
 		case "stopped":
 			entry.hadStopped = true
 		}
