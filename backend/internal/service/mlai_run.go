@@ -123,7 +123,6 @@ func (s *OpenAIGatewayService) recordMLAIRunBudget(account *Account, run *mlai.S
 		return
 	}
 	updates := map[string]any{
-		mlaiUsageSampledAtKey:  time.Now().UTC().Format(time.RFC3339),
 		mlaiUsageRunBudgetKey:  run.Budget,
 		mlaiUsageTokensLeftKey: run.AccountTokensLeft,
 	}

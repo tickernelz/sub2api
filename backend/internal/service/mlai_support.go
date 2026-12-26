@@ -150,6 +150,7 @@ func (s *AccountUsageService) getMLAIUsage(ctx context.Context, account *Account
 			probeErr = err
 		}
 		if len(updates) > 0 {
+			_, freshBilling := updates[mlaiUsageBillingKey]
 			mergeAccountExtra(account, updates)
 			if s.accountRepo != nil && account.ID > 0 {
 				persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -158,7 +159,9 @@ func (s *AccountUsageService) getMLAIUsage(ctx context.Context, account *Account
 					probeErr = updateErr
 				}
 			}
-			info.Source = "active"
+			if freshBilling {
+				info.Source = "active"
+			}
 		}
 	}
 	plan := mlaiPlanUsageFromExtra(account)
@@ -186,9 +189,7 @@ func (s *AccountUsageService) probeMLAIUsage(ctx context.Context, account *Accou
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, mlaiSettingsTimeout)
 	defer cancel()
-	updates := map[string]any{
-		mlaiUsageSampledAtKey: time.Now().UTC().Format(time.RFC3339),
-	}
+	updates := map[string]any{}
 	var firstErr error
 	if caps, err := client.FetchCapabilities(probeCtx); err != nil {
 		firstErr = err
@@ -211,9 +212,10 @@ func (s *AccountUsageService) probeMLAIUsage(ctx context.Context, account *Accou
 	} else if billing != nil {
 		if encoded, marshalErr := json.Marshal(billing); marshalErr == nil {
 			updates[mlaiUsageBillingKey] = string(encoded)
+			updates[mlaiUsageSampledAtKey] = time.Now().UTC().Format(time.RFC3339)
 		}
 	}
-	if firstErr != nil && len(updates) <= 1 {
+	if firstErr != nil && len(updates) == 0 {
 		return nil, firstErr
 	}
 	return updates, firstErr

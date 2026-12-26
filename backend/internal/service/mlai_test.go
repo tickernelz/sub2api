@@ -739,3 +739,93 @@ func TestMLAIPassiveUsageReadsBillingSnapshot(t *testing.T) {
 	require.Equal(t, 300, usage.MLAIPlan.DailyRunLimit)
 	require.Equal(t, int64(25), usage.MLAIPlan.CreditsBank)
 }
+
+func TestMLAIRecordRunBudgetKeepsBillingSampleTime(t *testing.T) {
+	account := &Account{
+		Platform: PlatformMLAI,
+		Extra: map[string]any{
+			mlaiUsageSampledAtKey: "2026-12-26T02:59:26Z",
+		},
+	}
+	svc := &OpenAIGatewayService{}
+	svc.recordMLAIRunBudget(account, &mlai.StartResult{Budget: 40000000, AccountTokensLeft: 9})
+	require.Equal(t, "2026-12-26T02:59:26Z", account.Extra[mlaiUsageSampledAtKey])
+	require.EqualValues(t, 40000000, account.Extra[mlaiUsageRunBudgetKey])
+	require.EqualValues(t, 9, account.Extra[mlaiUsageTokensLeftKey])
+}
+
+func TestMLAIProbeBillingFailureDoesNotAdvanceSampleTime(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/clients":
+			_, _ = w.Write([]byte(`{"defaultModel":"pixis-opus","models":[{"id":"pixis-opus","available":true,"efforts":["low","high"],"creditLabel":"credits"}]}`))
+		case "/api/billing":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":"billing down"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	account := &Account{
+		Platform: PlatformMLAI,
+		Type:     AccountTypeOAuth,
+		Credentials: map[string]any{
+			"access_token": "mlaid_device",
+			"base_url":     server.URL,
+		},
+		Extra: map[string]any{
+			mlaiUsageSampledAtKey: "2026-12-26T02:59:26Z",
+			mlaiUsageBillingKey:   `{"plan":"infinite","status":"trialing","runs":638,"dailyLimits":{"run_start":300}}`,
+		},
+	}
+	svc := &AccountUsageService{}
+	usage, err := svc.getMLAIUsage(context.Background(), account, true)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	require.Equal(t, "passive", usage.Source)
+	require.NotEmpty(t, usage.Error)
+	require.Equal(t, "2026-12-26T02:59:26Z", account.Extra[mlaiUsageSampledAtKey])
+	require.Equal(t, "pixis-opus", account.Extra[mlaiUsageDefaultKey])
+	require.NotNil(t, usage.MLAIPlan)
+	require.Equal(t, 638, usage.MLAIPlan.Runs)
+	require.Equal(t, "2026-12-26T02:59:26Z", usage.MLAIPlan.SampledAt)
+}
+
+func TestMLAIProbeBillingSuccessAdvancesSampleTime(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/clients":
+			_, _ = w.Write([]byte(`{"defaultModel":"pixis-opus","models":[{"id":"pixis-opus","available":true,"efforts":["low","high"]}]}`))
+		case "/api/billing":
+			_, _ = w.Write([]byte(`{"plan":"infinite","status":"trialing","runs":692,"periodStart":"2026-12-23T14:38:05+00:00","periodEnd":"2026-12-30T14:38:05+00:00","dailyLimits":{"run_start":300},"credits":{"used":1814,"bank":25}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	account := &Account{
+		Platform: PlatformMLAI,
+		Type:     AccountTypeOAuth,
+		Credentials: map[string]any{
+			"access_token": "mlaid_device",
+			"base_url":     server.URL,
+		},
+		Extra: map[string]any{
+			mlaiUsageSampledAtKey: "2026-12-26T02:59:26Z",
+			mlaiUsageBillingKey:   `{"plan":"infinite","status":"trialing","runs":638,"dailyLimits":{"run_start":300}}`,
+		},
+	}
+	svc := &AccountUsageService{}
+	usage, err := svc.getMLAIUsage(context.Background(), account, true)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	require.Equal(t, "active", usage.Source)
+	require.Empty(t, usage.Error)
+	require.NotEqual(t, "2026-12-26T02:59:26Z", account.Extra[mlaiUsageSampledAtKey])
+	require.NotNil(t, usage.MLAIPlan)
+	require.Equal(t, 692, usage.MLAIPlan.Runs)
+	require.Equal(t, 300, usage.MLAIPlan.DailyRunLimit)
+}

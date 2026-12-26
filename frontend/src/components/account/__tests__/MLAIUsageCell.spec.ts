@@ -82,6 +82,9 @@ describe('MLAIUsageCell', () => {
     expect(limit.text()).toContain('300')
     expect(wrapper.text()).not.toContain('runsToday')
     expect(wrapper.text()).not.toContain('638/300')
+    const sampled = wrapper.get('[data-testid="mlai-sampled-at"]')
+    expect(sampled.text()).toContain('admin.accounts.mlaiUsage.sampledAt')
+    expect(sampled.text()).toContain('2026-12-26')
   })
 
   it('renders an unlimited daily limit without a numerator', async () => {

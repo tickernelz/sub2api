@@ -418,6 +418,7 @@ export default {
         credits: '额度',
         frontier: 'Frontier 余额 {balance} / 已用 {spent}',
         periodEnd: '周期结束 {date}',
+        sampledAt: '采样于 {time}',
         noSample: '暂无套餐快照 — 点击查询，或等待网关发起一次运行',
         activeSampled: '已查询',
         queryTooltip: '从账单接口读取当前 ML.ai 套餐、额度和运行用量',
