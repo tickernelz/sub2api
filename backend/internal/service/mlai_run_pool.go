@@ -12,7 +12,6 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/mlai"
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 )
 
@@ -20,10 +19,17 @@ const (
 	mlaiRunReuseExpiryMargin = 15 * time.Minute
 	mlaiRunIdleTTL           = 30 * time.Minute
 	mlaiRunTokenBudgetCap    = 36_000_000
+	mlaiRunMaxRequests       = 450
 	mlaiRunMaxInflight       = 4
 	mlaiRunMaxOpen           = 32
 	mlaiRunSweepInterval     = time.Minute
 	mlaiRunStartTimeout      = 2 * time.Minute
+)
+
+const (
+	mlaiRunRejectedNone  = ""
+	mlaiRunRejectedError = "error"
+	mlaiRunRejectedLimit = "limited"
 )
 
 var errMLAIRunPoolClosed = errors.New("mlai run pool is closed")
@@ -31,7 +37,6 @@ var errMLAIRunPoolClosed = errors.New("mlai run pool is closed")
 type mlaiRunKey struct {
 	accountID int64
 	model     string
-	session   string
 }
 
 type mlaiRunEntry struct {
@@ -43,19 +48,25 @@ type mlaiRunEntry struct {
 	sequence    uint64
 	tokensUsed  int64
 	calls       int
+	requests    int
 	inflight    int
-	hadError    bool
-	hadStopped  bool
+	failed      int
+	stopped     int
+	limited     bool
+	rejected    bool
 	interrupted bool
 	closed      bool
 	finished    bool
 }
 
 func (e *mlaiRunEntry) reusable(now time.Time) bool {
-	if e == nil || e.closed {
+	if e == nil || e.closed || e.limited {
 		return false
 	}
 	if e.tokensUsed >= mlaiRunTokenBudgetCap {
+		return false
+	}
+	if e.requests >= mlaiRunMaxRequests {
 		return false
 	}
 	if !e.expiresAt.IsZero() && e.expiresAt.Sub(now) <= mlaiRunReuseExpiryMargin {
@@ -66,12 +77,18 @@ func (e *mlaiRunEntry) reusable(now time.Time) bool {
 
 func (e *mlaiRunEntry) finishState() string {
 	switch {
-	case e.hadError:
-		return "error"
-	case e.hadStopped:
-		return "stopped"
 	case e.interrupted:
 		return "interrupted"
+	case e.limited:
+		return "limited"
+	case e.rejected:
+		return "error"
+	case e.calls > 0:
+		return "completed"
+	case e.stopped > 0:
+		return "stopped"
+	case e.failed > 0:
+		return "error"
 	default:
 		return "completed"
 	}
@@ -164,6 +181,9 @@ func (p *mlaiRunPool) removeEntryLocked(entry *mlaiRunEntry) *mlaiRunFinish {
 func (p *mlaiRunPool) pickLocked(key mlaiRunKey, now time.Time) *mlaiRunEntry {
 	for _, entry := range p.entries[key] {
 		if entry.closed || entry.inflight >= mlaiRunMaxInflight || !entry.reusable(now) {
+			continue
+		}
+		if entry.requests+entry.inflight >= mlaiRunMaxRequests {
 			continue
 		}
 		return entry
@@ -281,30 +301,23 @@ func (s *OpenAIGatewayService) sweepMLAIRuns(pool *mlaiRunPool) {
 	s.finishMLAIRunsAsync(finishes)
 }
 
-func (s *OpenAIGatewayService) mlaiRunKeyFor(account *Account, c *gin.Context, body []byte) mlaiRunKey {
+func (s *OpenAIGatewayService) mlaiRunKeyFor(account *Account, body []byte) mlaiRunKey {
 	requestedModel := ""
 	if len(body) > 0 {
 		requestedModel = gjson.GetBytes(body, "model").String()
 	}
 	model := strings.TrimSpace(resolveOpenAIForwardModel(account, requestedModel, ""))
-	session := ""
-	if s != nil && c != nil {
-		session = s.GenerateSessionHash(c, body)
-	}
-	if strings.TrimSpace(session) == "" {
-		session = "mlai-request:" + uuid.NewString()
-	}
 	accountID := int64(0)
 	if account != nil {
 		accountID = account.ID
 	}
-	return mlaiRunKey{accountID: accountID, model: model, session: session}
+	return mlaiRunKey{accountID: accountID, model: model}
 }
 
 func (s *OpenAIGatewayService) acquireMLAIRun(ctx context.Context, c *gin.Context, account *Account, body []byte) (*mlaiRunLease, error) {
 	pool := s.mlaiRunPoolInstance()
 	s.startMLAIRunSweeper(pool)
-	key := s.mlaiRunKeyFor(account, c, body)
+	key := s.mlaiRunKeyFor(account, body)
 	for {
 		now := pool.clock()
 		pool.mu.Lock()
@@ -377,7 +390,7 @@ func (s *OpenAIGatewayService) acquireMLAIRun(ctx context.Context, c *gin.Contex
 func (s *OpenAIGatewayService) acquireFreshMLAIRun(ctx context.Context, c *gin.Context, account *Account, body []byte) (*mlaiRunLease, error) {
 	pool := s.mlaiRunPoolInstance()
 	s.startMLAIRunSweeper(pool)
-	key := s.mlaiRunKeyFor(account, c, body)
+	key := s.mlaiRunKeyFor(account, body)
 	startCtx, cancelStart := mlaiRunStartContext(ctx)
 	entry, err := s.startPooledMLAIRun(startCtx, pool, key, account, body)
 	cancelStart()
@@ -445,6 +458,7 @@ func (s *OpenAIGatewayService) releaseMLAIRun(lease *mlaiRunLease, state string,
 		if entry.inflight > 0 {
 			entry.inflight--
 		}
+		entry.requests++
 		if usage.Tokens > 0 {
 			entry.tokensUsed += int64(usage.Tokens)
 		}
@@ -453,9 +467,13 @@ func (s *OpenAIGatewayService) releaseMLAIRun(lease *mlaiRunLease, state string,
 		}
 		switch state {
 		case "error":
-			entry.hadError = true
+			entry.failed++
 		case "stopped":
-			entry.hadStopped = true
+			entry.stopped++
+		}
+		if entry.tokensUsed >= mlaiRunTokenBudgetCap || entry.requests >= mlaiRunMaxRequests {
+			entry.limited = true
+			entry.closed = true
 		}
 		if entry.lastUsed.Before(now) {
 			entry.lastUsed = now
@@ -471,13 +489,18 @@ func (s *OpenAIGatewayService) releaseMLAIRun(lease *mlaiRunLease, state string,
 	})
 }
 
-func (s *OpenAIGatewayService) evictMLAIRunLease(lease *mlaiRunLease) {
+func (s *OpenAIGatewayService) evictMLAIRunLease(lease *mlaiRunLease, limited bool) {
 	if lease == nil || lease.entry == nil || lease.pool == nil {
 		return
 	}
 	pool := lease.pool
 	var finish *mlaiRunFinish
 	pool.mu.Lock()
+	if limited {
+		lease.entry.limited = true
+	} else {
+		lease.entry.rejected = true
+	}
 	if !lease.entry.closed {
 		finish = pool.removeEntryLocked(lease.entry)
 	}
@@ -501,31 +524,48 @@ func (s *OpenAIGatewayService) applyMLAIRunLeaseResponse(lease *mlaiRunLease, re
 	})
 }
 
-func (s *OpenAIGatewayService) mlaiRunRejected(resp *http.Response) bool {
+func (s *OpenAIGatewayService) mlaiRunRejection(resp *http.Response) string {
 	if resp == nil {
-		return false
+		return mlaiRunRejectedNone
 	}
 	if resp.StatusCode == http.StatusConflict {
-		return true
+		return mlaiRunRejectedError
 	}
-	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
-		return false
+	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusBadRequest {
+		return mlaiRunRejectedNone
 	}
 	if resp.Body == nil {
-		return false
+		return mlaiRunRejectedNone
 	}
 	raw, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(raw))
 	if err != nil {
-		return false
+		return mlaiRunRejectedNone
 	}
 	parsed := gjson.ParseBytes(raw)
 	code := strings.TrimSpace(parsed.Get("code").String())
 	if code == "" {
 		code = strings.TrimSpace(parsed.Get("error.code").String())
 	}
-	return code == mlai.CodeRunTokenInvalid
+	if code == "" {
+		code = strings.TrimSpace(parsed.Get("error.type").String())
+	}
+	if code == "" {
+		code = strings.TrimSpace(parsed.Get("type").String())
+	}
+	switch {
+	case code == mlai.CodeRunTokenInvalid:
+		return mlaiRunRejectedError
+	case resp.StatusCode == http.StatusBadRequest && mlai.IsRunLimitCode(code):
+		return mlaiRunRejectedLimit
+	default:
+		return mlaiRunRejectedNone
+	}
+}
+
+func (s *OpenAIGatewayService) mlaiRunRejected(resp *http.Response) bool {
+	return s.mlaiRunRejection(resp) != mlaiRunRejectedNone
 }
 
 func (s *OpenAIGatewayService) sendMLAIRunFinish(finish *mlaiRunFinish) {

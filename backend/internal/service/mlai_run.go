@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -342,6 +343,28 @@ func newMLAIRunResponseBody(source io.ReadCloser, onClose func(string, mlai.Fini
 	return &mlaiRunResponseBody{source: source, reader: bufio.NewReader(source), onClose: onClose}
 }
 
+func mlaiWeightedTokens(usage gjson.Result) int {
+	if !usage.Exists() {
+		return 0
+	}
+	prompt := int(usage.Get("prompt_tokens").Int())
+	completion := int(usage.Get("completion_tokens").Int())
+	cached := int(usage.Get("prompt_tokens_details.cached_tokens").Int())
+	if cached <= 0 {
+		cached = int(usage.Get("cached_tokens").Int())
+	}
+	if prompt > 0 || completion > 0 {
+		if cached > prompt {
+			cached = prompt
+		}
+		weighted := float64(prompt-cached) + 0.2*float64(cached) + 3*float64(completion)
+		if total := int(math.Round(weighted)); total > 0 {
+			return total
+		}
+	}
+	return int(usage.Get("total_tokens").Int())
+}
+
 func (b *mlaiRunResponseBody) finishState() string {
 	switch {
 	case b.sawError:
@@ -389,11 +412,7 @@ func (b *mlaiRunResponseBody) finalizeBufferedJSON() {
 	}
 	parsed := gjson.ParseBytes(b.jsonBody)
 	if usage := parsed.Get("usage"); usage.Exists() {
-		total := int(usage.Get("total_tokens").Int())
-		if total <= 0 {
-			total = int(usage.Get("prompt_tokens").Int()) + int(usage.Get("completion_tokens").Int())
-		}
-		if total > 0 {
+		if total := mlaiWeightedTokens(usage); total > 0 {
 			b.usage.Tokens = total
 			b.usage.Calls = 1
 		}
@@ -429,11 +448,7 @@ func (b *mlaiRunResponseBody) observeLine(line []byte) {
 	}
 	parsed := gjson.ParseBytes(payload)
 	if usage := parsed.Get("usage"); usage.Exists() {
-		total := int(usage.Get("total_tokens").Int())
-		if total <= 0 {
-			total = int(usage.Get("prompt_tokens").Int()) + int(usage.Get("completion_tokens").Int())
-		}
-		if total > 0 {
+		if total := mlaiWeightedTokens(usage); total > 0 {
 			b.usage.Tokens = total
 			b.usage.Calls = 1
 		}
