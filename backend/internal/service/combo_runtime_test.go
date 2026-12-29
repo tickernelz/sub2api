@@ -158,7 +158,7 @@ func TestComboRetryPolicySlowFailureSkipsSameModelRetry(t *testing.T) {
 func TestComboRetryPolicyRejectedAndTimeoutGoNextModel(t *testing.T) {
 	require.Equal(t, ComboActionNextModel, DecideComboRetry(ComboAttemptFailure{StatusCode: 400, Duration: time.Second}, 1, 3, 5*time.Second).Action)
 	require.Equal(t, ComboActionNextModel, DecideComboRetry(ComboAttemptFailure{StatusCode: 404, Duration: time.Second}, 1, 3, 5*time.Second).Action)
-	require.Equal(t, ComboActionNextModel, DecideComboRetry(ComboAttemptFailure{StatusCode: 504, Duration: time.Second}, 1, 3, 5*time.Second).Action)
+	require.Equal(t, ComboActionRetryModel, DecideComboRetry(ComboAttemptFailure{StatusCode: 504, Duration: time.Second}, 1, 3, 5*time.Second).Action)
 }
 
 func TestComboRetryPolicyAccountErrorsUseBudget(t *testing.T) {
@@ -277,4 +277,16 @@ func TestComboAttemptEventCarriesComboRevision(t *testing.T) {
 	require.Equal(t, int64(3), event.ComboRevision)
 	require.Equal(t, 2, event.AttemptNumber)
 	require.Equal(t, ComboEffortHigh, event.EffectiveEffort)
+}
+
+func TestComboFirstOutputTimeoutMovesToNextModel(t *testing.T) {
+	err := &UpstreamFailoverError{StatusCode: 504, SafeToFailoverAfterWrite: true}
+	failure := ClassifyComboFailoverError(err, 30*time.Second)
+	require.False(t, failure.StreamStarted)
+	require.Equal(t, ComboActionNextModel, DecideComboRetry(failure, 1, 3, 5*time.Second).Action)
+}
+
+func TestComboGatewayTimeoutStatusIsRetriedQuickly(t *testing.T) {
+	failure := ClassifyComboFailoverError(&UpstreamFailoverError{StatusCode: 504}, time.Second)
+	require.Equal(t, ComboActionRetryModel, DecideComboRetry(failure, 1, 3, 5*time.Second).Action)
 }

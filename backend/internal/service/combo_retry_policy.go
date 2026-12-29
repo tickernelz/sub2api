@@ -65,12 +65,12 @@ func ClassifyComboFailure(failure ComboAttemptFailure) string {
 		http.StatusNotFound,
 		http.StatusUnprocessableEntity:
 		return ComboErrorClassRejected
-	case http.StatusRequestTimeout,
-		http.StatusGatewayTimeout:
+	case http.StatusRequestTimeout:
 		return ComboErrorClassTimeout
 	case http.StatusInternalServerError,
 		http.StatusBadGateway,
-		http.StatusServiceUnavailable:
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
 		return ComboErrorClassTransient
 	case 0:
 		return ComboErrorClassTransient
@@ -91,7 +91,6 @@ func ClassifyComboFailoverError(err error, duration time.Duration) ComboAttemptF
 	var failoverErr *UpstreamFailoverError
 	if errors.As(err, &failoverErr) && failoverErr != nil {
 		failure.StatusCode = failoverErr.StatusCode
-		failure.StreamStarted = failoverErr.SafeToFailoverAfterWrite
 		failure.Reason = string(failoverErr.Reason)
 		switch {
 		case failoverErr.Stage == GatewayFailureStageAccountAuth || failoverErr.IsCredentialFailure():
