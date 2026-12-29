@@ -1747,3 +1747,138 @@ func TestForwardAsRawChatCompletions_StreamIdleTimeoutResetsOnData(t *testing.T)
 	require.Contains(t, w.Body.String(), "data: [DONE]")
 	require.GreaterOrEqual(t, w.flushes, 4, "each event must be flushed before waiting for the next upstream read")
 }
+
+func BenchmarkRawChatStreamQuickRetry(b *testing.B) {
+	gin.SetMode(gin.TestMode)
+	const role = `data: {"choices":[{"delta":{"role":"assistant"}}]}` + "\n\n"
+	const success = role + `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
+	body := []byte(`{"model":"xpl-2","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	for _, resets := range []int{0, 1, 2, 3, 4} {
+		b.Run(fmt.Sprintf("resets=%d", resets), func(b *testing.B) {
+			calls := 0
+			for b.Loop() {
+				upstream := &openAIResetRetryUpstream{}
+				for range resets {
+					upstream.responses = append(upstream.responses, openAIResetRetryStreamResponse("cut", &openAIChatStreamReadErrorCloser{payload: []byte(role), err: errors.New("http2: client connection lost")}))
+				}
+				upstream.responses = append(upstream.responses, openAIResetRetryStreamResponse("ok", io.NopCloser(strings.NewReader(success))))
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+				s := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+				_, _ = s.forwardAsRawChatCompletions(c.Request.Context(), c, rawChatCompletionsTestAccount(), body, "")
+				calls += len(upstream.requests)
+			}
+			b.ReportMetric(float64(calls)/float64(b.N), "calls/op")
+		})
+	}
+}
+
+func TestRawChatStreamRetryBoundaries(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"model":"xpl-2","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	const role = `data: {"model":"draft","choices":[{"delta":{"role":"assistant"}}]}` + "\n\n"
+	const success = `data: {"model":"xpl-2","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2}}` + "\n\ndata: [DONE]\n\n"
+	lost := errors.New("http2: client connection lost")
+	for _, tc := range []struct {
+		name, prefix string
+		failure      error
+		calls        int
+		status       int
+	}{
+		{"recover", role, lost, 2, 200},
+		{"reset then forbidden", role, lost, 2, 403},
+		{"reset then unavailable", role, lost, 2, 503},
+		{"permanent", role, errors.New("invalid encoding"), 1, 0},
+		{"reasoning", `data: {"choices":[{"delta":{"reasoning_content":"thought"}}]}` + "\n\n", lost, 1, 0},
+		{"usage", success, lost, 1, 200},
+		{"unknown delta", `data: {"choices":[{"delta":{"audio":"data"}}]}` + "\n\n", lost, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := openAIResetRetryStreamResponse("final", io.NopCloser(strings.NewReader(success)))
+			if tc.status >= 400 {
+				next.StatusCode = tc.status
+				next.Body = io.NopCloser(strings.NewReader(`{"error":{"message":"not available"}}`))
+			}
+			upstream := &openAIResetRetryUpstream{responses: []*http.Response{openAIResetRetryStreamResponse("cut", &openAIChatStreamReadErrorCloser{payload: []byte(tc.prefix), err: tc.failure}), next}}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+			s := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+			account := experientialTestAccount("http://upstream.example/v1")
+			result, err := s.forwardAsRawChatCompletions(c.Request.Context(), c, account, body, "")
+			require.Len(t, upstream.requests, tc.calls)
+			if tc.calls == 2 {
+				require.Equal(t, upstream.bodies[0], upstream.bodies[1])
+			}
+			if tc.status == 200 {
+				require.NoError(t, err)
+				require.Equal(t, 7, result.Usage.InputTokens)
+				require.Equal(t, 2, result.Usage.OutputTokens)
+				require.False(t, result.UpstreamResponseModelConflict)
+				require.Equal(t, 1, strings.Count(rec.Body.String(), "[DONE]"))
+				_, ok := c.Get(OpsUpstreamErrorsKey)
+				require.False(t, ok)
+			} else {
+				require.Error(t, err)
+				var fo *UpstreamFailoverError
+				if errors.As(err, &fo) {
+					require.False(t, fo.ShouldRetryNextAccount())
+					require.False(t, fo.RetryableOnSameAccount)
+				}
+			}
+		})
+	}
+}
+
+func TestRawChatStreamRetryRespectsContext(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx, cancel := context.WithCancel(context.Background())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+		calls := 0
+		_, err := retryRawChatStream(context.Background(), c, rawChatCompletionsTestAccount(), nil, func() (*OpenAIForwardResult, error) {
+			calls++
+			if deadline {
+				expired, stop := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer stop()
+				c.Request = c.Request.WithContext(expired)
+			} else {
+				cancel()
+			}
+			return nil, &rawChatStreamReset{cause: io.ErrUnexpectedEOF}
+		})
+		cancel()
+		require.Equal(t, 1, calls)
+		require.ErrorIs(t, err, c.Request.Context().Err())
+	}
+}
+
+func TestRawChatStreamSharedBudget(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		calls int
+	}{
+		{`{"tools":[{"type":"function"}]}`, 4},
+		{`{"tools":[{"type":"web_search"}]}`, 2},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		calls := 0
+		forward := func() (*OpenAIForwardResult, error) {
+			calls++
+			if calls == 1 {
+				return nil, &UpstreamFailoverError{StatusCode: 503}
+			}
+			return nil, &rawChatStreamReset{cause: io.ErrUnexpectedEOF}
+		}
+		account := rawChatCompletionsTestAccount()
+		_, err := retryRawChatStream(c.Request.Context(), c, account, []byte(tc.body), forward)
+		var fo *UpstreamFailoverError
+		require.ErrorAs(t, err, &fo)
+		require.True(t, fo.ShouldRetryNextAccount())
+		account.ID++
+		_, err = retryRawChatStream(c.Request.Context(), c, account, []byte(tc.body), forward)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.Equal(t, tc.calls, calls)
+	}
+}

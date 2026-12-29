@@ -88,3 +88,63 @@ func TestOpenAIChatStreamReadErrorAfterOutputDoesNotSwitchAccount(t *testing.T) 
 	require.Contains(t, body, service.OpenAIUpstreamHTTP2StreamErrorCode)
 	require.NotContains(t, body, "answer from second account")
 }
+
+func TestRawChatStreamQuickRetry(t *testing.T) {
+	const role = `data: {"id":"draft","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}` + "\n\n"
+	const text = `data: {"choices":[{"delta":{"content":"partial"}}]}` + "\n\n"
+	const tool = `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_partial","function":{"name":"run","arguments":"{"}}]}}]}` + "\n\n"
+	const success = `data: {"choices":[{"delta":{"content":"recovered"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
+	for _, tc := range []struct {
+		name, prefix  string
+		resets, calls int
+		recovered     bool
+	}{
+		{"normal", "", 0, 1, true},
+		{"before bytes", "", 1, 2, true},
+		{"after role", role, 2, 3, true},
+		{"last retry", ": ping\n\n" + role, 3, 4, true},
+		{"exhausted", role, 4, 4, false},
+		{"text committed", role + text, 1, 1, false},
+		{"tool committed", role + tool, 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			accounts := preContentAccounts(2)
+			for i := range accounts {
+				accounts[i].Extra = map[string]any{"openai_responses_supported": false}
+			}
+			rec, upstream := serveMessagesScenario(t, preContentFailoverScenario{
+				path: "/v1/chat/completions", accounts: accounts,
+				requestBody: `{"model":"xpl-2","messages":[{"role":"user","content":"hi"}],"stream":true}`,
+				respond: func(call int) (*http.Response, error) {
+					if call > tc.resets {
+						return preContentSSEResponse(io.NopCloser(strings.NewReader(success))), nil
+					}
+					pr, pw := io.Pipe()
+					go func() {
+						_, _ = io.WriteString(pw, tc.prefix)
+						_ = pw.CloseWithError(errors.New("http2: client connection lost"))
+					}()
+					return preContentSSEResponse(pr), nil
+				},
+			})
+			body := rec.Body.String()
+			require.Equal(t, tc.calls, upstream.calls(), body)
+			for _, id := range upstream.hits {
+				require.Equal(t, upstream.hits[0], id)
+			}
+			if tc.recovered {
+				require.Equal(t, 1, strings.Count(body, "recovered"), body)
+				require.Equal(t, 1, strings.Count(body, "[DONE]"))
+				require.NotContains(t, body, "draft")
+				require.NotContains(t, body, "error")
+			} else {
+				require.Equal(t, 1, strings.Count(body, service.OpenAIUpstreamStreamReadErrorCode), body)
+				require.NotContains(t, body, "[DONE]")
+				if tc.calls == 1 {
+					require.Equal(t, 1, strings.Count(body, "partial"))
+					require.Equal(t, 1, strings.Count(body, "event: error"))
+				}
+			}
+		})
+	}
+}

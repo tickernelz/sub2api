@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -160,4 +161,93 @@ func openAIRawStreamTruncatedErrorBody(cause error) []byte {
 			`","message":"Upstream response stream ended before completion"}}`)
 	}
 	return body
+}
+
+type rawChatStreamReset struct {
+	cause     error
+	requestID string
+}
+
+func (e *rawChatStreamReset) Error() string { return e.cause.Error() }
+
+func retryRawChatStream(ctx context.Context, c *gin.Context, account *Account, body []byte, forward func() (*OpenAIForwardResult, error)) (*OpenAIForwardResult, error) {
+	const attemptsKey = "raw_chat_stream_attempts"
+	const maxAttempts = 4
+	initial := c.GetInt(attemptsKey)
+	for attempt := initial + 1; ; attempt++ {
+		c.Set(attemptsKey, attempt)
+		result, err := forward()
+		var reset *rawChatStreamReset
+		if err == nil {
+			return result, nil
+		}
+		if !errors.As(err, &reset) {
+			var failover *UpstreamFailoverError
+			if attempt > initial+1 && errors.As(err, &failover) {
+				failover.NextAccountAction = NextAccountStop
+				failover.RetryableOnSameAccount = false
+			}
+			return result, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := c.Request.Context().Err(); err != nil {
+			return nil, err
+		}
+		if attempt >= maxAttempts || IsResponseCommitted(c) || rawChatHasHostedTools(body) {
+			recordOpenAIRawStreamTruncation(c, account, reset.requestID, reset.cause, "http_error")
+			return nil, newOpenAIUpstreamStreamReadError(reset.cause)
+		}
+		beginUpstreamResponseModelObservation(c)
+	}
+}
+
+func rawChatHasHostedTools(body []byte) bool {
+	if gjson.GetBytes(body, "web_search_options").Exists() {
+		return true
+	}
+	for _, tool := range gjson.GetBytes(body, "tools").Array() {
+		if tool.Get("type").String() != "function" {
+			return true
+		}
+	}
+	return false
+}
+
+func rawChatStreamPreludeLine(line string) bool {
+	if line == "" || strings.HasPrefix(line, ":") {
+		return true
+	}
+	payload, ok := extractOpenAISSEDataLine(line)
+	if !ok || !gjson.Valid(payload) {
+		return false
+	}
+	chunk := gjson.Parse(payload)
+	choices := chunk.Get("choices")
+	if !choices.IsArray() || chunk.Get("error").Exists() || chunk.Get("usage").Type != gjson.Null || chunk.Get("type").Exists() {
+		return false
+	}
+	for _, choice := range choices.Array() {
+		delta := choice.Get("delta")
+		if !delta.IsObject() || choice.Get("finish_reason").Type != gjson.Null || choice.Get("message").Exists() {
+			return false
+		}
+		safe := true
+		delta.ForEach(func(key, value gjson.Result) bool {
+			switch key.String() {
+			case "role":
+				safe = value.String() == "assistant"
+			case "content":
+				safe = value.String() == ""
+			default:
+				safe = false
+			}
+			return safe
+		})
+		if !safe {
+			return false
+		}
+	}
+	return true
 }
