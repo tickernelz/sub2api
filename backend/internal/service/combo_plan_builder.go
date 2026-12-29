@@ -7,6 +7,7 @@ import (
 )
 
 type ComboRoutePlan struct {
+	Combo          *ComboModel
 	ComboKey       string
 	Revision       int64
 	Endpoint       string
@@ -73,6 +74,7 @@ func (b *ComboPlanBuilder) Rebuild(ctx context.Context, req ComboPlanRequest) (C
 		now = b.service.nowTime()
 	}
 	combo := snapshot.Combo
+	plan.Combo = combo
 	plan.Revision = snapshot.Revision
 
 	candidates, err := b.buildCandidates(ctx, combo, now)

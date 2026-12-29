@@ -151,8 +151,10 @@ func (s *ComboService) ApplyComboTargetFailure(ctx context.Context, groupID int6
 
 type ComboAttemptRecord struct {
 	APIType         string
+	ComboTargetID   int64
 	GroupID         int64
 	ModelID         string
+	AccountID       int64
 	Outcome         string
 	Reason          string
 	ErrorClass      string
@@ -170,10 +172,12 @@ func (s *ComboService) RecordComboAttempt(ctx context.Context, combo *ComboModel
 	event := &ComboAttemptEvent{
 		ComboID:         combo.ID,
 		ComboKey:        combo.ComboKey,
+		ComboTargetID:   record.ComboTargetID,
 		RequestID:       ComboRequestIDFromContext(ctx),
 		APIType:         record.APIType,
 		GroupID:         record.GroupID,
 		ModelID:         record.ModelID,
+		AccountID:       record.AccountID,
 		Outcome:         record.Outcome,
 		Reason:          record.Reason,
 		ErrorClass:      record.ErrorClass,
