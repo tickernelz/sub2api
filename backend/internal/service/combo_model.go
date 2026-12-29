@@ -106,6 +106,7 @@ type ComboAttemptEvent struct {
 	FirstTokenMs    int       `json:"first_token_ms"`
 	TargetEffort    string    `json:"target_effort"`
 	EffectiveEffort string    `json:"effective_effort"`
+	ComboRevision   int64     `json:"combo_revision"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 

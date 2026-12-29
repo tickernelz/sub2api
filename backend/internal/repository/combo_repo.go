@@ -135,6 +135,69 @@ WHERE combo_key = $1 AND deleted_at IS NULL`, comboKey))
 	return combo, nil
 }
 
+func (r *comboRepository) LookupByKey(ctx context.Context, comboKey string) (*service.ComboModel, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	combo, err := scanComboModel(tx.QueryRowContext(ctx, `
+SELECT`+comboModelColumns+`
+FROM combo_models
+WHERE combo_key = $1 AND deleted_at IS NULL`, comboKey))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	targetRows, err := tx.QueryContext(ctx, `
+SELECT id, combo_id, position, group_id, model_id, created_at, updated_at
+FROM combo_model_targets WHERE combo_id = $1 ORDER BY position`, combo.ID)
+	if err != nil {
+		return nil, err
+	}
+	for targetRows.Next() {
+		var target service.ComboTarget
+		if err := targetRows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.CreatedAt, &target.UpdatedAt); err != nil {
+			targetRows.Close()
+			return nil, err
+		}
+		combo.Targets = append(combo.Targets, target)
+	}
+	if err := targetRows.Err(); err != nil {
+		targetRows.Close()
+		return nil, err
+	}
+	targetRows.Close()
+
+	groupRows, err := tx.QueryContext(ctx, `
+SELECT group_id FROM combo_access_groups WHERE combo_id = $1 ORDER BY group_id`, combo.ID)
+	if err != nil {
+		return nil, err
+	}
+	combo.AccessGroupIDs = make([]int64, 0)
+	for groupRows.Next() {
+		var groupID int64
+		if err := groupRows.Scan(&groupID); err != nil {
+			groupRows.Close()
+			return nil, err
+		}
+		combo.AccessGroupIDs = append(combo.AccessGroupIDs, groupID)
+	}
+	if err := groupRows.Err(); err != nil {
+		groupRows.Close()
+		return nil, err
+	}
+	groupRows.Close()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return combo, nil
+}
+
 func (r *comboRepository) hydrate(ctx context.Context, combo *service.ComboModel) error {
 	if combo == nil {
 		return nil
@@ -372,11 +435,11 @@ func (r *comboRepository) InsertAttemptEvent(ctx context.Context, event *service
 INSERT INTO combo_attempt_events (
 	combo_id, combo_key, combo_target_id, request_id, api_type, group_id, model_id,
 	account_id, outcome, reason, error_class, attempt_number, duration_ms,
-	first_token_ms, target_effort, effective_effort
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+	first_token_ms, target_effort, effective_effort, combo_revision
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 		event.ComboID, event.ComboKey, event.ComboTargetID, event.RequestID, event.APIType, event.GroupID, event.ModelID,
 		event.AccountID, event.Outcome, event.Reason, event.ErrorClass, event.AttemptNumber, event.DurationMs,
-		event.FirstTokenMs, event.TargetEffort, event.EffectiveEffort,
+		event.FirstTokenMs, event.TargetEffort, event.EffectiveEffort, event.ComboRevision,
 	)
 	return err
 }
@@ -388,7 +451,7 @@ func (r *comboRepository) ListAttemptEvents(ctx context.Context, comboID int64, 
 	rows, err := r.db.QueryContext(ctx, `
 SELECT id, combo_id, combo_key, combo_target_id, request_id, api_type, group_id, model_id,
        account_id, outcome, reason, error_class, attempt_number, duration_ms,
-       first_token_ms, target_effort, effective_effort, created_at
+       first_token_ms, target_effort, effective_effort, combo_revision, created_at
 FROM combo_attempt_events
 WHERE combo_id = $1 AND created_at >= $2
 ORDER BY created_at DESC
@@ -404,7 +467,8 @@ LIMIT $3`, comboID, since, limit)
 		if err := rows.Scan(
 			&event.ID, &event.ComboID, &event.ComboKey, &event.ComboTargetID, &event.RequestID, &event.APIType,
 			&event.GroupID, &event.ModelID, &event.AccountID, &event.Outcome, &event.Reason, &event.ErrorClass,
-			&event.AttemptNumber, &event.DurationMs, &event.FirstTokenMs, &event.TargetEffort, &event.EffectiveEffort, &event.CreatedAt,
+			&event.AttemptNumber, &event.DurationMs, &event.FirstTokenMs, &event.TargetEffort, &event.EffectiveEffort,
+			&event.ComboRevision, &event.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

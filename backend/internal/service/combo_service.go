@@ -5,12 +5,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
 )
 
 type ComboRepository interface {
 	List(ctx context.Context, includeInactive bool) ([]ComboSummary, error)
 	Get(ctx context.Context, id int64) (*ComboModel, error)
 	GetByKey(ctx context.Context, comboKey string) (*ComboModel, error)
+	LookupByKey(ctx context.Context, comboKey string) (*ComboModel, error)
 	Create(ctx context.Context, combo *ComboModel) (*ComboModel, error)
 	Update(ctx context.Context, combo *ComboModel, expectedRevision int64) (*ComboModel, error)
 	SoftDelete(ctx context.Context, id int64) error
@@ -24,6 +27,8 @@ type ComboService struct {
 	groupRepo   GroupRepository
 	accountRepo AccountRepository
 	routeRepo   CompositeModelRouteRepository
+	cfg         *config.Config
+	stateStore  ComboStateStore
 	nowFn       func() time.Time
 }
 
@@ -38,7 +43,31 @@ func NewComboService(
 		groupRepo:   groupRepo,
 		accountRepo: accountRepo,
 		routeRepo:   routeRepo,
+		stateStore:  NewMemoryComboStateStore(),
 		nowFn:       time.Now,
+	}
+}
+
+func ProvideComboService(
+	repo ComboRepository,
+	groupRepo GroupRepository,
+	accountRepo AccountRepository,
+	routeRepo CompositeModelRouteRepository,
+	cfg *config.Config,
+	stateStore ComboStateStore,
+) *ComboService {
+	svc := NewComboService(repo, groupRepo, accountRepo, routeRepo)
+	svc.ConfigureRuntime(cfg, stateStore)
+	return svc
+}
+
+func (s *ComboService) ConfigureRuntime(cfg *config.Config, stateStore ComboStateStore) {
+	if s == nil {
+		return
+	}
+	s.cfg = cfg
+	if stateStore != nil {
+		s.stateStore = stateStore
 	}
 }
 
