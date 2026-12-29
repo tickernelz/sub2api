@@ -1,0 +1,176 @@
+package service
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type ComboRepository interface {
+	List(ctx context.Context, includeInactive bool) ([]ComboSummary, error)
+	Get(ctx context.Context, id int64) (*ComboModel, error)
+	GetByKey(ctx context.Context, comboKey string) (*ComboModel, error)
+	Create(ctx context.Context, combo *ComboModel) (*ComboModel, error)
+	Update(ctx context.Context, combo *ComboModel, expectedRevision int64) (*ComboModel, error)
+	SoftDelete(ctx context.Context, id int64) error
+	UpdateStatus(ctx context.Context, id int64, status string, expectedRevision int64) (*ComboModel, error)
+	InsertAttemptEvent(ctx context.Context, event *ComboAttemptEvent) error
+	ListAttemptEvents(ctx context.Context, comboID int64, since time.Time, limit int) ([]ComboAttemptEvent, error)
+}
+
+type ComboService struct {
+	repo        ComboRepository
+	groupRepo   GroupRepository
+	accountRepo AccountRepository
+	routeRepo   CompositeModelRouteRepository
+	nowFn       func() time.Time
+}
+
+func NewComboService(
+	repo ComboRepository,
+	groupRepo GroupRepository,
+	accountRepo AccountRepository,
+	routeRepo CompositeModelRouteRepository,
+) *ComboService {
+	return &ComboService{
+		repo:        repo,
+		groupRepo:   groupRepo,
+		accountRepo: accountRepo,
+		routeRepo:   routeRepo,
+		nowFn:       time.Now,
+	}
+}
+
+func (s *ComboService) now() time.Time {
+	if s != nil && s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
+}
+
+func (s *ComboService) List(ctx context.Context, includeInactive bool) ([]ComboSummary, error) {
+	if s == nil || s.repo == nil {
+		return nil, ErrComboNotFound
+	}
+	return s.repo.List(ctx, includeInactive)
+}
+
+func (s *ComboService) Get(ctx context.Context, id int64) (*ComboModel, error) {
+	if s == nil || s.repo == nil {
+		return nil, ErrComboNotFound
+	}
+	return s.repo.Get(ctx, id)
+}
+
+func (s *ComboService) GetByKey(ctx context.Context, comboKey string) (*ComboModel, error) {
+	if s == nil || s.repo == nil {
+		return nil, ErrComboNotFound
+	}
+	return s.repo.GetByKey(ctx, strings.ToLower(strings.TrimSpace(comboKey)))
+}
+
+func (s *ComboService) Create(ctx context.Context, combo *ComboModel) (*ComboModel, error) {
+	if s == nil || s.repo == nil {
+		return nil, ErrComboNotFound
+	}
+	if err := ValidateComboModel(combo); err != nil {
+		return nil, err
+	}
+	if err := s.validateTargets(ctx, combo); err != nil {
+		return nil, err
+	}
+	if combo.Status == ComboStatusActive {
+		if err := s.ensureActivatable(ctx, combo); err != nil {
+			return nil, err
+		}
+	}
+	return s.repo.Create(ctx, combo)
+}
+
+func (s *ComboService) Update(ctx context.Context, combo *ComboModel, expectedRevision int64) (*ComboModel, error) {
+	if s == nil || s.repo == nil {
+		return nil, ErrComboNotFound
+	}
+	if combo == nil {
+		return nil, ErrComboInvalid
+	}
+	if err := ValidateComboModel(combo); err != nil {
+		return nil, err
+	}
+	if err := s.validateTargets(ctx, combo); err != nil {
+		return nil, err
+	}
+	if combo.Status == ComboStatusActive {
+		if err := s.ensureActivatable(ctx, combo); err != nil {
+			return nil, err
+		}
+	}
+	return s.repo.Update(ctx, combo, expectedRevision)
+}
+
+func (s *ComboService) SetStatus(ctx context.Context, id int64, status string, expectedRevision int64) (*ComboModel, error) {
+	if s == nil || s.repo == nil {
+		return nil, ErrComboNotFound
+	}
+	normalized := NormalizeComboStatus(status)
+	if normalized == ComboStatusActive {
+		combo, err := s.repo.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.ensureActivatable(ctx, combo); err != nil {
+			return nil, err
+		}
+	}
+	return s.repo.UpdateStatus(ctx, id, normalized, expectedRevision)
+}
+
+func (s *ComboService) Delete(ctx context.Context, id int64) error {
+	if s == nil || s.repo == nil {
+		return ErrComboNotFound
+	}
+	return s.repo.SoftDelete(ctx, id)
+}
+
+func (s *ComboService) PreviewPlan(ctx context.Context, combo *ComboModel, req ComboRequest) (ComboPlan, error) {
+	resolver := NewComboPlanResolver(s.groupRepo, s.accountRepo, s.routeRepo)
+	candidates, err := resolver.BuildCandidateMap(ctx, combo, s.now())
+	if err != nil {
+		return ComboPlan{}, err
+	}
+	if req.Endpoint == "" {
+		req.Endpoint = CompositeRouteEndpointMessages
+	}
+	return ResolveComboPlan(combo, req, candidates, s.now()), nil
+}
+
+func (s *ComboService) validateTargets(ctx context.Context, combo *ComboModel) error {
+	if s.groupRepo == nil {
+		return nil
+	}
+	for _, target := range combo.Targets {
+		if _, err := s.groupRepo.GetByID(ctx, target.GroupID); err != nil {
+			return ErrComboInvalid.WithCause(err).WithMetadata(map[string]string{"group_id": strconv.FormatInt(target.GroupID, 10)})
+		}
+	}
+	for _, groupID := range combo.AccessGroupIDs {
+		if _, err := s.groupRepo.GetByID(ctx, groupID); err != nil {
+			return ErrComboInvalid.WithCause(err).WithMetadata(map[string]string{"access_group_id": strconv.FormatInt(groupID, 10)})
+		}
+	}
+	return nil
+}
+
+func (s *ComboService) ensureActivatable(ctx context.Context, combo *ComboModel) error {
+	resolver := NewComboPlanResolver(s.groupRepo, s.accountRepo, s.routeRepo)
+	candidates, err := resolver.BuildCandidateMap(ctx, combo, s.now())
+	if err != nil {
+		return err
+	}
+	plan := ResolveComboPlan(combo, ComboRequest{Endpoint: CompositeRouteEndpointMessages}, candidates, s.now())
+	if len(plan.Entries) == 0 {
+		return ErrComboInvalid.WithMetadata(map[string]string{"reason": "no target has a ready account"})
+	}
+	return nil
+}

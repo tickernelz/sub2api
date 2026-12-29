@@ -906,6 +906,7 @@ var ProviderSet = wire.NewSet(
 	ProvideAuthCacheInvalidationWorker,
 	NewGroupService,
 	NewCompositeRouteResolver,
+	NewComboService,
 	NewAccountService,
 	NewProxyService,
 	NewRedeemService,

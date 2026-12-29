@@ -1235,6 +1235,12 @@ type GatewayConfig struct {
 
 	// 账户切换最大次数（遇到上游错误时切换到其他账户的次数上限）
 	MaxAccountSwitches int `mapstructure:"max_account_switches"`
+	// ComboAttemptsPerModel caps attempts on one combo target model (1 initial + quick retries).
+	ComboAttemptsPerModel int `mapstructure:"combo_attempts_per_model"`
+	// ComboRetryWindowSeconds stops quick retries on a model whose failed attempt ran longer than this.
+	ComboRetryWindowSeconds int `mapstructure:"combo_retry_window_seconds"`
+	// ComboModelRestSeconds rests a model after consecutive failures for this long.
+	ComboModelRestSeconds int `mapstructure:"combo_model_rest_seconds"`
 	// Gemini 账户切换最大次数（Gemini 平台单独配置，因 API 限制更严格）
 	MaxAccountSwitchesGemini int `mapstructure:"max_account_switches_gemini"`
 	// Gemini 同账号重试次数（429/5xx 等可重试错误在换号前对同一账号的重发次数，不含首次请求）
@@ -2610,6 +2616,9 @@ func setDefaults() {
 	viper.SetDefault("gateway.inject_beta_for_apikey", false)
 	viper.SetDefault("gateway.failover_on_400", false)
 	viper.SetDefault("gateway.max_account_switches", 10)
+	viper.SetDefault("gateway.combo_attempts_per_model", 3)
+	viper.SetDefault("gateway.combo_retry_window_seconds", 5)
+	viper.SetDefault("gateway.combo_model_rest_seconds", 60)
 	viper.SetDefault("gateway.max_account_switches_gemini", 3)
 	viper.SetDefault("gateway.max_same_account_retries_gemini", 4)
 	viper.SetDefault("gateway.force_codex_cli", false)

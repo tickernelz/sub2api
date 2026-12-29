@@ -135,6 +135,21 @@ func RegisterAdminRoutes(
 
 		// 操作审计日志
 		registerAuditLogRoutes(admin, h, stepUpAuth)
+
+		registerComboRoutes(admin, h)
+	}
+}
+
+func registerComboRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	combos := admin.Group("/combos")
+	{
+		combos.GET("", h.Admin.Combo.List)
+		combos.POST("", h.Admin.Combo.Create)
+		combos.POST("/preview", h.Admin.Combo.Preview)
+		combos.GET("/:id", h.Admin.Combo.Get)
+		combos.PUT("/:id", h.Admin.Combo.Update)
+		combos.PATCH("/:id/status", h.Admin.Combo.UpdateStatus)
+		combos.DELETE("/:id", h.Admin.Combo.Delete)
 	}
 }
 
