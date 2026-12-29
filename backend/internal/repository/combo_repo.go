@@ -476,3 +476,33 @@ LIMIT $3`, comboID, since, limit)
 	}
 	return out, rows.Err()
 }
+
+func (r *comboRepository) ListActiveAliasesForGroup(ctx context.Context, groupID int64) ([]service.ComboAliasInfo, error) {
+	rows, err := r.db.QueryContext(ctx, `
+SELECT c.combo_key, c.display_name, c.status
+FROM combo_models c
+WHERE c.deleted_at IS NULL
+  AND c.status = 'active'
+  AND (
+    c.scope_all_groups
+    OR EXISTS (
+      SELECT 1 FROM combo_access_groups g
+      WHERE g.combo_id = c.id AND g.group_id = $1
+    )
+  )
+ORDER BY c.combo_key`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]service.ComboAliasInfo, 0)
+	for rows.Next() {
+		var alias service.ComboAliasInfo
+		if err := rows.Scan(&alias.ComboKey, &alias.DisplayName, &alias.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, alias)
+	}
+	return out, rows.Err()
+}

@@ -126,6 +126,17 @@ func (r *fakeComboRepo) ListAttemptEvents(context.Context, int64, time.Time, int
 	return out, nil
 }
 
+func (r *fakeComboRepo) ListActiveAliasesForGroup(_ context.Context, groupID int64) ([]ComboAliasInfo, error) {
+	out := make([]ComboAliasInfo, 0)
+	for _, combo := range r.byKey {
+		if combo.Status != ComboStatusActive || !combo.AllowsGroup(groupID) {
+			continue
+		}
+		out = append(out, ComboAliasInfo{ComboKey: combo.ComboKey, DisplayName: combo.DisplayName, Status: combo.Status})
+	}
+	return out, nil
+}
+
 func comboRuntimeTestModel() *ComboModel {
 	return &ComboModel{
 		ID:             9,

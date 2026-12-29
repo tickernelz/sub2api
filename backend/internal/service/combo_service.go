@@ -20,6 +20,7 @@ type ComboRepository interface {
 	UpdateStatus(ctx context.Context, id int64, status string, expectedRevision int64) (*ComboModel, error)
 	InsertAttemptEvent(ctx context.Context, event *ComboAttemptEvent) error
 	ListAttemptEvents(ctx context.Context, comboID int64, since time.Time, limit int) ([]ComboAttemptEvent, error)
+	ListActiveAliasesForGroup(ctx context.Context, groupID int64) ([]ComboAliasInfo, error)
 }
 
 type ComboService struct {

@@ -60,6 +60,7 @@ type GatewayHandler struct {
 	maxAccountSwitchesGemini   int
 	cfg                        *config.Config
 	settingService             *service.SettingService
+	comboService               *service.ComboService
 	// openAIHandler 供账号池委派 OpenAI 网关链时复用其 cyber 会话封禁与事后记录
 	// （cyber_policy 只在该链标记，见 composite_pool_attempt_policy.go）。
 	openAIHandler *OpenAIGatewayHandler
@@ -1457,7 +1458,8 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 			models = apiKey.Group.ModelAllowlist.FilterForListing(models)
 		}
-		writeModelsList(c, platform, filter.FilterIDs(models))
+		models = h.appendComboAliasIDs(ctx, apiKey, filter.FilterIDs(models))
+		writeModelsList(c, platform, models)
 		return
 	}
 
@@ -1481,45 +1483,66 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 		source := modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
-		writeAllowlistedModelsList(c, platform, filter.FilterIDs(apiKey.Group.ModelAllowlist.FilterForListing(source)))
+		writeAllowlistedModelsList(c, platform, h.appendComboAliasIDs(ctx, apiKey, filter.FilterIDs(apiKey.Group.ModelAllowlist.FilterForListing(source))))
 		return
 	}
 
 	if len(availableModels) > 0 || (platform == service.PlatformOpenAI && availableModels != nil) {
-		writeModelsList(c, platform, filter.FilterIDs(availableModels))
+		writeModelsList(c, platform, h.appendComboAliasIDs(ctx, apiKey, filter.FilterIDs(availableModels)))
 		return
 	}
 
 	// Fallback to default models
 	if platform == service.PlatformOpenAI {
-		writeModelsListResponse(c, filterDefaultModels(openai.DefaultModels, filter, func(m openai.Model) string { return m.ID }))
+		models := filterDefaultModels(openai.DefaultModels, filter, func(m openai.Model) string { return m.ID })
+		writeModelsListResponse(c, appendComboAliasesToGeneric(models, h.comboAliasesForGroup(ctx, apiKey), func(m openai.Model) string { return m.ID }, func(alias service.ComboAliasInfo) openai.Model {
+			return openai.Model{
+				ID:          alias.ComboKey,
+				Object:      "model",
+				Created:     1704067200,
+				OwnedBy:     "openai",
+				Type:        "model",
+				DisplayName: comboAliasDisplayName(alias),
+			}
+		}))
 		return
 	}
 
 	if platform == service.PlatformGemini {
-		writeModelsListResponse(c, filterDefaultModels(geminicli.DefaultModels, filter, func(m geminicli.Model) string { return m.ID }))
+		models := filterDefaultModels(geminicli.DefaultModels, filter, func(m geminicli.Model) string { return m.ID })
+		writeModelsListResponse(c, appendComboAliasesToGeneric(models, h.comboAliasesForGroup(ctx, apiKey), func(m geminicli.Model) string { return m.ID }, func(alias service.ComboAliasInfo) geminicli.Model {
+			return geminicli.Model{ID: alias.ComboKey, Type: "model", DisplayName: comboAliasDisplayName(alias)}
+		}))
 		return
 	}
 	if platform == service.PlatformGrok {
-		writeGrokModelsList(c, filter.FilterIDs(xai.DefaultModelIDs()))
+		writeGrokModelsList(c, h.appendComboAliasIDs(ctx, apiKey, filter.FilterIDs(xai.DefaultModelIDs())))
 		return
 	}
 	if platform == service.PlatformTypeSafe {
-		writeModelsList(c, platform, filter.FilterIDs([]string{typesafe.JevLatestModel}))
+		writeModelsList(c, platform, h.appendComboAliasIDs(ctx, apiKey, filter.FilterIDs([]string{typesafe.JevLatestModel})))
 		return
 	}
 	if platform == service.PlatformMeta || platform == service.PlatformMLAI {
-		writeModelsList(c, platform, defaultModelIDsForPlatform(platform))
+		writeModelsList(c, platform, h.appendComboAliasIDs(ctx, apiKey, defaultModelIDsForPlatform(platform)))
 		return
 	}
 
 	// Use the same platform catalogs as allowlisted and Codex discovery.
 	if platform == service.PlatformOpenCodeGo || platform == service.PlatformOllamaCloud {
-		writeModelsList(c, platform, filter.FilterIDs(defaultModelIDsForPlatform(platform)))
+		writeModelsList(c, platform, h.appendComboAliasIDs(ctx, apiKey, filter.FilterIDs(defaultModelIDsForPlatform(platform))))
 		return
 	}
 
-	writeModelsListResponse(c, filterDefaultModels(claude.DefaultModels, filter, func(m claude.Model) string { return m.ID }))
+	models := filterDefaultModels(claude.DefaultModels, filter, func(m claude.Model) string { return m.ID })
+	writeModelsListResponse(c, appendComboAliasesToGeneric(models, h.comboAliasesForGroup(ctx, apiKey), func(m claude.Model) string { return m.ID }, func(alias service.ComboAliasInfo) claude.Model {
+		return claude.Model{
+			ID:          alias.ComboKey,
+			Type:        "model",
+			DisplayName: comboAliasDisplayName(alias),
+			CreatedAt:   "2024-01-01T00:00:00Z",
+		}
+	}))
 }
 
 // Keep platform metadata intact and leave the shared default catalog untouched.
