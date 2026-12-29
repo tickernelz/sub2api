@@ -235,73 +235,80 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	// the outbound request (for example GLM xhigh is forwarded as max).
 	reasoningEffort := extractRawChatCompletionsReasoningEffort(account, upstreamBody, upstreamModel, billingModel, originalModel)
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, upstreamBody, upstreamModel)
-	resp, err := s.sendCCUpstreamRequest(ctx, c, account, targetURL, upstreamBody, true, token, customUA, grokCacheIdentity)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
+	quickRetry := clientStream && account.Type == AccountTypeAPIKey && !account.IsMLAI()
+	forward := func() (*OpenAIForwardResult, error) {
+		resp, err := s.sendCCUpstreamRequest(ctx, c, account, targetURL, upstreamBody, true, token, customUA, grokCacheIdentity)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = resp.Body.Close() }()
 
-	// 7. Handle error response with failover
-	if resp.StatusCode >= 400 {
-		respBody, upstreamMsg := s.readOpenAIUpstreamError(resp)
-		if account.Platform == PlatformGrok {
-			kind := "http_error"
-			if s.shouldFailoverGrokUpstreamError(resp.StatusCode, respBody) {
-				kind = "failover"
-			}
-			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
-				ProxyID:            opsUpstreamProxyID(account),
-				ProxyName:          opsUpstreamProxyName(account),
-				Platform:           account.Platform,
-				AccountID:          account.ID,
-				AccountName:        account.Name,
-				UpstreamStatusCode: resp.StatusCode,
-				UpstreamRequestID:  firstNonEmpty(resp.Header.Get("x-request-id"), resp.Header.Get("xai-request-id")),
-				Kind:               kind,
-				Message:            upstreamMsg,
-			})
-			s.handleGrokAccountUpstreamError(withGrokTeamRateLimitModel(ctx, upstreamModel), account, resp.StatusCode, resp.Header, respBody)
-			if s.shouldFailoverGrokUpstreamError(resp.StatusCode, respBody) {
-				retryable, retryDelay, retryDeadline, retryMax := grokSameAccountRetryMetadata(account, resp.StatusCode, respBody)
-				return nil, &UpstreamFailoverError{
-					StatusCode:               resp.StatusCode,
-					ResponseBody:             respBody,
-					ResponseHeaders:          resp.Header.Clone(),
-					RetryableOnSameAccount:   retryable,
-					RequestScopedTransient:   retryable && resp.StatusCode == http.StatusTooManyRequests,
-					SameAccountRetryDelay:    retryDelay,
-					SameAccountRetryDeadline: retryDeadline,
-					SameAccountRetryMax:      retryMax,
+		// 7. Handle error response with failover
+		if resp.StatusCode >= 400 {
+			respBody, upstreamMsg := s.readOpenAIUpstreamError(resp)
+			if account.Platform == PlatformGrok {
+				kind := "http_error"
+				if s.shouldFailoverGrokUpstreamError(resp.StatusCode, respBody) {
+					kind = "failover"
 				}
+				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+					ProxyID:            opsUpstreamProxyID(account),
+					ProxyName:          opsUpstreamProxyName(account),
+					Platform:           account.Platform,
+					AccountID:          account.ID,
+					AccountName:        account.Name,
+					UpstreamStatusCode: resp.StatusCode,
+					UpstreamRequestID:  firstNonEmpty(resp.Header.Get("x-request-id"), resp.Header.Get("xai-request-id")),
+					Kind:               kind,
+					Message:            upstreamMsg,
+				})
+				s.handleGrokAccountUpstreamError(withGrokTeamRateLimitModel(ctx, upstreamModel), account, resp.StatusCode, resp.Header, respBody)
+				if s.shouldFailoverGrokUpstreamError(resp.StatusCode, respBody) {
+					retryable, retryDelay, retryDeadline, retryMax := grokSameAccountRetryMetadata(account, resp.StatusCode, respBody)
+					return nil, &UpstreamFailoverError{
+						StatusCode:               resp.StatusCode,
+						ResponseBody:             respBody,
+						ResponseHeaders:          resp.Header.Clone(),
+						RetryableOnSameAccount:   retryable,
+						RequestScopedTransient:   retryable && resp.StatusCode == http.StatusTooManyRequests,
+						SameAccountRetryDelay:    retryDelay,
+						SameAccountRetryDeadline: retryDeadline,
+						SameAccountRetryMax:      retryMax,
+					}
+				}
+				return s.handleChatCompletionsErrorResponse(resp, c, account, billingModel)
+			}
+			if foErr := s.failoverOpenAIUpstreamHTTPError(ctx, c, account, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
+				return nil, foErr
 			}
 			return s.handleChatCompletionsErrorResponse(resp, c, account, billingModel)
 		}
-		if foErr := s.failoverOpenAIUpstreamHTTPError(ctx, c, account, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
-			return nil, foErr
+
+		if account.Platform == PlatformGrok {
+			s.updateGrokUsageFromResponse(withGrokTeamRateLimitModel(ctx, upstreamModel), account, resp.Header, resp.StatusCode)
 		}
-		return s.handleChatCompletionsErrorResponse(resp, c, account, billingModel)
-	}
 
-	if account.Platform == PlatformGrok {
-		s.updateGrokUsageFromResponse(withGrokTeamRateLimitModel(ctx, upstreamModel), account, resp.Header, resp.StatusCode)
+		// 8. Forward response
+		var result *OpenAIForwardResult
+		var forwardErr error
+		switch {
+		case clientStream:
+			result, forwardErr = s.streamRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, len(body), quickRetry)
+		case ccUpstreamStreamed(resp):
+			result, forwardErr = s.collectRawChatCompletionsStream(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+		default:
+			result, forwardErr = s.bufferRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+		}
+		if result != nil {
+			addOpenAIUsage(&result.Usage, bridgeUsage)
+			result.UpstreamEndpoint = grokChatRawEndpoint
+		}
+		return result, forwardErr
 	}
-
-	// 8. Forward response
-	var result *OpenAIForwardResult
-	var forwardErr error
-	switch {
-	case clientStream:
-		result, forwardErr = s.streamRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, len(body))
-	case ccUpstreamStreamed(resp):
-		result, forwardErr = s.collectRawChatCompletionsStream(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
-	default:
-		result, forwardErr = s.bufferRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+	if !quickRetry {
+		return forward()
 	}
-	if result != nil {
-		addOpenAIUsage(&result.Usage, bridgeUsage)
-		result.UpstreamEndpoint = grokChatRawEndpoint
-	}
-	return result, forwardErr
+	return retryRawChatStream(ctx, c, account, upstreamBody, forward)
 }
 
 func (s *OpenAIGatewayService) rawChatCompletionsURL(account *Account) (string, error) {
@@ -333,6 +340,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	serviceTier *string,
 	startTime time.Time,
 	requestBodyLen int,
+	quickRetry bool,
 ) (*OpenAIForwardResult, error) {
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
@@ -364,12 +372,14 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	pendingLines := make([]string, 0, 8)
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
+	prelude := quickRetry
+	preludeBytes := 0
 
 	writeLine := func(line string) {
 		if clientDisconnected {
 			return
 		}
-		if !clientOutputStarted && !refusalDetector.ShouldReleaseClientOutput() {
+		if !clientOutputStarted && (prelude || !refusalDetector.ShouldReleaseClientOutput()) {
 			pendingLines = append(pendingLines, line)
 			return
 		}
@@ -398,6 +408,10 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	}
 
 	handleLine := func(line string) {
+		if prelude {
+			preludeBytes += len(line) + 1
+			prelude = preludeBytes <= 8192 && len(pendingLines) < 16 && rawChatStreamPreludeLine(line)
+		}
 		refusalDetector.ObserveSSELine(line)
 		if payload, ok := extractOpenAISSEDataLine(line); ok {
 			trimmedPayload := strings.TrimSpace(payload)
@@ -505,6 +519,17 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	// 两者都不能再记成功——此前统一返回 nil error，把上游截断伪装成
 	// `HTTP 200 + usage 0/0`，客户端收到半截回答且 Ops 侧完全无感。
 	if !clientAborted && terminal.IsTruncated(clientOutputStarted) {
+		if quickRetry && !clientOutputStarted && scanErr != nil && !errors.Is(scanErr, errAnthropicNativeStreamIdle) {
+			code, _ := classifyOpenAIUpstreamStreamReadError(scanErr)
+			if prelude && code == OpenAIUpstreamStreamReadErrorCode && isOpenAIUpstreamConnectionResetError(scanErr) &&
+				isOpenAIUpstreamStreamReadFailure(scanErr) && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(scanErr) {
+				return nil, &rawChatStreamReset{cause: scanErr, requestID: requestID}
+			}
+			if code == OpenAIUpstreamStreamReadErrorCode || !prelude {
+				recordOpenAIRawStreamTruncation(c, account, requestID, scanErr, "http_error")
+				return nil, newOpenAIUpstreamStreamReadError(scanErr)
+			}
+		}
 		cause := scanErr
 		if cause == nil {
 			cause = ErrOpenAIUpstreamStreamTruncated
