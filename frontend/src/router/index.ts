@@ -486,6 +486,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/combos',
+    name: 'AdminCombos',
+    component: () => import('@/views/admin/CombosView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Combo Intelligence',
+      titleKey: 'admin.combos.title',
+      descriptionKey: 'admin.combos.description'
+    }
+  },
+  {
     path: '/admin/channels',
     redirect: '/admin/channels/pricing'
   },

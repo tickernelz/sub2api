@@ -15,6 +15,8 @@ import (
 const pendingAccountModerationContextKey = "sub2api.content_moderation.pending_account"
 
 type pendingAccountModeration struct {
+	next *pendingAccountModeration
+
 	mu             sync.Mutex
 	svc            *service.ContentModerationService
 	reqLog         *zap.Logger
@@ -65,11 +67,17 @@ func deferAccountModerationIfNeeded(
 	}
 	// 复制切片以防止调用方（如异步生图提交阶段）清空外层缓冲引用。
 	clonedInput.Body = append([]byte(nil), input.Body...)
-	c.Set(pendingAccountModerationContextKey, &pendingAccountModeration{
+	pending := &pendingAccountModeration{
 		svc:    svc,
 		reqLog: reqLog,
 		input:  clonedInput,
-	})
+	}
+	if service.IsComboAttempt(c.Request.Context()) {
+		if previous, ok := c.Get(pendingAccountModerationContextKey); ok {
+			pending.next, _ = previous.(*pendingAccountModeration)
+		}
+	}
+	c.Set(pendingAccountModerationContextKey, pending)
 	return true
 }
 
@@ -126,16 +134,26 @@ func resetWSRetryAccountModeration(
 	}
 }
 
-func checkSelectedAccountModeration(c *gin.Context, accountID int64) *securityaudit.Decision {
+func checkSelectedAccountModeration(c *gin.Context, accountID int64) (result *securityaudit.Decision) {
 	if c == nil || c.Request == nil || accountID <= 0 {
 		return nil
 	}
+	defer func() { markComboRequestBlocked(c, result) }()
 	raw, exists := c.Get(pendingAccountModerationContextKey)
 	if !exists || raw == nil {
 		return nil
 	}
-	pending, ok := raw.(*pendingAccountModeration)
-	if !ok || pending == nil || pending.svc == nil {
+	pending, _ := raw.(*pendingAccountModeration)
+	for ; pending != nil; pending = pending.next {
+		if decision := pending.check(c, accountID); decision != nil {
+			return decision
+		}
+	}
+	return nil
+}
+
+func (pending *pendingAccountModeration) check(c *gin.Context, accountID int64) *securityaudit.Decision {
+	if pending.svc == nil {
 		return nil
 	}
 

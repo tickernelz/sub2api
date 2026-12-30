@@ -742,6 +742,20 @@ func (s *BillingCacheService) IncrementUserPlatformQuotaUsage(userID int64, plat
 // 订阅模式：检查缓存用量未超过限额（Group限额从参数传入）
 // platform 为请求的目标平台（如 "anthropic"），传空串 "" 时跳过 user × platform quota 检查。
 func (s *BillingCacheService) CheckBillingEligibility(ctx context.Context, user *User, apiKey *APIKey, group *Group, subscription *UserSubscription, platform string) error {
+	if scope := comboScopeOf(apiKey); scope != nil {
+		billingKey := scope.BillingKey
+		return scope.checkEligibility(platform, func() error {
+			return s.CheckBillingEligibility(ctx, user, billingKey, billingKey.Group, subscription, platform)
+		}, func() error {
+			if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
+				return nil
+			}
+			if billingKey.Group != nil && billingKey.Group.IsSubscriptionType() && subscription != nil {
+				return nil
+			}
+			return s.checkUserPlatformQuotaEligibility(ctx, user.ID, platform)
+		})
+	}
 	// 简易模式默认跳过所有计费检查. An explicit key-window opt-in keeps
 	// balance/subscription/platform checks bypassed while enforcing the three
 	// API-key monetary windows from the database source of truth.

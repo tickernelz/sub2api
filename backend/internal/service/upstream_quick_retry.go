@@ -106,7 +106,7 @@ func isTransientUpstreamErrorPayload(body []byte) bool {
 }
 
 func upstreamQuickRetriesRemaining(c *gin.Context, account *Account) int {
-	if c == nil || c.Request == nil || account == nil {
+	if c == nil || c.Request == nil || account == nil || IsComboAttempt(c.Request.Context()) {
 		return 0
 	}
 	if account.Platform == PlatformAntigravity && account.Type != AccountTypeAPIKey && account.Type != AccountTypeUpstream {

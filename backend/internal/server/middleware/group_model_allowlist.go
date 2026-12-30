@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -29,6 +30,10 @@ import (
 //   - 拒绝：按入口协议格式返回 404，并标记运维业务限流原因
 //     local_model_configuration 与 ingress 拒绝原因 model_not_allowed。
 func GroupModelAllowlist() gin.HandlerFunc {
+	return GroupModelAllowlistWithComboAliases(nil)
+}
+
+func GroupModelAllowlistWithComboAliases(isComboAlias func(ctx context.Context, groupID int64, model string) bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey, ok := GetAPIKeyFromContext(c)
 		if !ok || apiKey == nil || apiKey.Group == nil || !apiKey.Group.ModelAllowlistEnabled() {
@@ -72,10 +77,14 @@ func GroupModelAllowlist() gin.HandlerFunc {
 
 		blocked := ""
 		for _, candidate := range models {
-			if !allowlist.Allows(candidate) {
-				blocked = candidate
-				break
+			if allowlist.Allows(candidate) {
+				continue
 			}
+			if isComboAlias != nil && isComboAlias(c.Request.Context(), apiKey.Group.ID, candidate) {
+				continue
+			}
+			blocked = candidate
+			break
 		}
 		if blocked == "" {
 			c.Next()

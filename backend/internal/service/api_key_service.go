@@ -490,6 +490,13 @@ func (s *APIKeyService) incrementAPIKeyErrorCount(ctx context.Context, userID in
 // canUserBindGroup 检查用户是否可以绑定指定分组
 // 对于订阅类型分组：检查用户是否有有效订阅
 // 对于标准类型分组：使用原有的 AllowedGroups 和 IsExclusive 逻辑
+func (s *APIKeyService) CanUserUseGroup(ctx context.Context, user *User, group *Group) bool {
+	if s == nil || user == nil || group == nil {
+		return false
+	}
+	return s.canUserBindGroup(ctx, user, group)
+}
+
 func (s *APIKeyService) canUserBindGroup(ctx context.Context, user *User, group *Group) bool {
 	// 订阅类型分组：需要有效订阅
 	if group.IsSubscriptionType() {
