@@ -75,6 +75,34 @@ func TestReasoningFailoverEndsWithOneErrorWhenEveryAccountFails(t *testing.T) {
 	}
 }
 
+func TestStreamsCutBeforeOutputMoveToTheNextAccount(t *testing.T) {
+	for _, count := range []int{1, 2} {
+		for _, route := range reasoningReplayRoutesWithAccounts(count) {
+			t.Run(route.name+map[int]string{1: "/no other account", 2: "/next account"}[count], func(t *testing.T) {
+				upstream := &quickRetryUpstream{}
+				upstream.respond = func(int) (*http.Response, error) {
+					if len(upstream.served) > 0 && upstream.served[0] != upstream.served[len(upstream.served)-1] {
+						return quickRetryHTTPResponse(http.StatusOK, "text/event-stream", route.success), nil
+					}
+					return reasoningCutResponse("", io.ErrUnexpectedEOF), nil
+				}
+				rec := route.serve(t, upstream)
+				if count == 1 {
+					if rec.Code == http.StatusOK {
+						requireSingleStreamError(t, rec.Body.String())
+						return
+					}
+					require.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
+					require.True(t, gjson.Get(rec.Body.String(), "error").IsObject(), rec.Body.String())
+					return
+				}
+				require.Contains(t, rec.Body.String(), "quick-ok")
+				requireSingleReply(t, rec.Body.String())
+			})
+		}
+	}
+}
+
 func TestReasoningFailoverStopsAfterVisibleOutputFromTheNextAccount(t *testing.T) {
 	for _, route := range reasoningReplayRoutesWithAccounts(3) {
 		for name, output := range map[string]string{"text": route.text, "tool": route.tool} {

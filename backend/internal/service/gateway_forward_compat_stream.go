@@ -219,7 +219,7 @@ func (f *anthropicCompatStreamFailure) quickRetryError(c *gin.Context) error {
 		return upstreamPayloadQuickRetryError(c, []byte(sseErr.RawData))
 	}
 	if f.errType == "stream_incomplete" {
-		return pendingUpstreamQuickRetryError(c, openAITransportFailoverBody)
+		return upstreamReadQuickRetryError(c, ErrOpenAIUpstreamStreamTruncated)
 	}
 	return upstreamReadQuickRetryError(c, f.err)
 }
