@@ -236,6 +236,7 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	reasoningEffort := extractRawChatCompletionsReasoningEffort(account, upstreamBody, upstreamModel, billingModel, originalModel)
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, upstreamBody, upstreamModel)
 	quickRetry := clientStream && account.Type == AccountTypeAPIKey && !account.IsMLAI()
+	replayReasoning := !rawChatHasHostedTools(upstreamBody)
 	forward := func() (*OpenAIForwardResult, error) {
 		resp, err := s.sendCCUpstreamRequest(ctx, c, account, targetURL, upstreamBody, true, token, customUA, grokCacheIdentity)
 		if err != nil {
@@ -293,7 +294,7 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 		var forwardErr error
 		switch {
 		case clientStream:
-			result, forwardErr = s.streamRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, len(body), quickRetry)
+			result, forwardErr = s.streamRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, len(body), quickRetry, replayReasoning)
 		case ccUpstreamStreamed(resp):
 			result, forwardErr = s.collectRawChatCompletionsStream(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
 		default:
@@ -341,6 +342,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	startTime time.Time,
 	requestBodyLen int,
 	quickRetry bool,
+	replayReasoning bool,
 ) (*OpenAIForwardResult, error) {
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
@@ -350,9 +352,11 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
 
 	var usage OpenAIUsage
-	var firstTokenMs *int
+	resume, resuming := resumedUpstreamOutput[rawChatResume](c)
+	firstTokenMs := resume.firstTokenMs
 	clientDisconnected := false
 	clientOutputStarted := false
+	reasoningOnly := true
 	flushPending := false
 	flushToClient := func() {
 		if flushPending && !clientDisconnected && clientOutputStarted {
@@ -409,9 +413,12 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	}
 
 	handleLine := func(line string) {
-		if prelude {
+		replayable := reasoningOnly && replayReasoning
+		if reasoningOnly {
+			kind := classifyRawChatLine(line)
+			reasoningOnly = kind != rawChatLineOutput
 			preludeBytes += len(line) + 1
-			prelude = preludeBytes <= 8192 && len(pendingLines) < 16 && rawChatStreamPreludeLine(line)
+			prelude = prelude && preludeBytes <= 8192 && len(pendingLines) < 16 && kind == rawChatLinePrelude
 		}
 		refusalDetector.ObserveSSELine(line)
 		if payload, ok := extractOpenAISSEDataLine(line); ok {
@@ -420,10 +427,16 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			if trimmedPayload != "[DONE]" {
 				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
 				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), requestID)
-				if !clientOutputStarted {
+				if !clientOutputStarted || replayable {
+					if replayable && !reasoningOnly {
+						markUpstreamOutputReplayable(c, resume)
+					}
 					if payloadRetryErr = upstreamPayloadQuickRetryError(c, []byte(trimmedPayload)); payloadRetryErr != nil {
 						return
 					}
+				}
+				if resume.id == "" {
+					resume.id = gjson.Get(payload, "id").String()
 				}
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
 				if u := extractCCStreamUsage(payload); u != nil {
@@ -432,6 +445,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				if firstTokenMs == nil && !usageOnlyChunk {
 					elapsed := int(time.Since(startTime).Milliseconds())
 					firstTokenMs = &elapsed
+					resume.firstTokenMs = firstTokenMs
 				}
 			}
 		}
@@ -439,6 +453,9 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		line = stripEmptyChatToolCallIdentityFromSSELine(line)
 
 		line = s.replaceModelInSSELine(line, upstreamModel, originalModel)
+		if resuming {
+			line = resume.rewriteLine(line)
+		}
 		writeLine(line)
 		// 不逐行 flush：scanner 下次向上游读取前统一 flush（见 flushBeforeUpstreamRead）。
 		flushPending = true
@@ -529,6 +546,36 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	// 两者都不能再记成功——此前统一返回 nil error，把上游截断伪装成
 	// `HTTP 200 + usage 0/0`，客户端收到半截回答且 Ops 侧完全无感。
 	if !clientAborted && terminal.IsTruncated(clientOutputStarted) {
+		cause := scanErr
+		if cause == nil {
+			cause = ErrOpenAIUpstreamStreamTruncated
+		}
+		clientOutput := "none"
+		switch {
+		case (clientOutputStarted || resuming) && reasoningOnly:
+			clientOutput = "reasoning"
+		case clientOutputStarted:
+			clientOutput = "content"
+		}
+		logTruncated := func() {
+			logger.L().Warn("openai chat_completions raw: upstream stream truncated before terminal chunk",
+				zap.Error(cause),
+				zap.String("request_id", requestID),
+				zap.Int64("account_id", account.ID),
+				zap.String("upstream_model", upstreamModel),
+				zap.Bool("saw_sse_data", terminal.sawDataLine),
+				zap.Bool("client_output_started", clientOutputStarted),
+				zap.String("client_output", clientOutput),
+			)
+		}
+		if reasoningOnly && replayReasoning && !prelude {
+			markUpstreamOutputReplayable(c, resume)
+			if retryErr := upstreamReadQuickRetryError(c, cause); retryErr != nil {
+				logTruncated()
+				recordOpenAIRawStreamTruncation(c, account, requestID, cause, "failover")
+				return nil, retryErr
+			}
+		}
 		if quickRetry && !clientOutputStarted && scanErr != nil && !errors.Is(scanErr, errAnthropicNativeStreamIdle) {
 			code, _ := classifyOpenAIUpstreamStreamReadError(scanErr)
 			if prelude && code == OpenAIUpstreamStreamReadErrorCode && isOpenAIUpstreamConnectionResetError(scanErr) &&
@@ -540,18 +587,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				return nil, newOpenAIUpstreamStreamReadError(scanErr)
 			}
 		}
-		cause := scanErr
-		if cause == nil {
-			cause = ErrOpenAIUpstreamStreamTruncated
-		}
-		logger.L().Warn("openai chat_completions raw: upstream stream truncated before terminal chunk",
-			zap.Error(cause),
-			zap.String("request_id", requestID),
-			zap.Int64("account_id", account.ID),
-			zap.String("upstream_model", upstreamModel),
-			zap.Bool("saw_sse_data", terminal.sawDataLine),
-			zap.Bool("client_output_started", clientOutputStarted),
-		)
+		logTruncated()
 		if !clientOutputStarted {
 			// 响应头尚未提交：可以透明换号重试，客户端不会看到半截流。
 			return nil, newOpenAIRawStreamTruncatedFailoverError(c, account, requestID, cause)
