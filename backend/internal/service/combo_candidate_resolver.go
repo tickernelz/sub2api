@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 )
@@ -39,8 +40,8 @@ func (r *ComboPlanResolver) BuildCandidateMap(ctx context.Context, combo *ComboM
 		if r.groupRepo == nil {
 			return nil, nil
 		}
-		group, err := r.groupRepo.GetByID(ctx, groupID)
-		if err != nil {
+		group, err := r.groupRepo.GetByIDLite(ctx, groupID)
+		if err != nil && !errors.Is(err, ErrGroupNotFound) {
 			return nil, err
 		}
 		groups[groupID] = group
@@ -66,7 +67,7 @@ func (r *ComboPlanResolver) BuildCandidateMap(ctx context.Context, combo *ComboM
 		if err != nil {
 			return nil, err
 		}
-		if group == nil {
+		if group == nil || !group.IsActive() {
 			continue
 		}
 		accounts, err := loadAccounts(target.GroupID)
@@ -82,6 +83,7 @@ func (r *ComboPlanResolver) BuildCandidateMap(ctx context.Context, combo *ComboM
 func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Account, now time.Time) ComboTargetCandidate {
 	candidate := ComboTargetCandidate{
 		Target:         target,
+		Group:          group,
 		GroupPlatform:  group.Platform,
 		GroupAllowlist: group.ModelAllowlist,
 		Endpoints:      comboGroupEndpoints(group),
@@ -98,6 +100,7 @@ func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Acco
 			continue
 		}
 		ready++
+		candidate.ReadyAccountIDs = append(candidate.ReadyAccountIDs, account.ID)
 		if comboAccountSupportsImageInput(account, target.ModelID) {
 			visionSupported++
 		}

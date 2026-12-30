@@ -11,7 +11,6 @@ import (
 type fakeComboRepo struct {
 	byKey     map[string]*ComboModel
 	events    []*ComboAttemptEvent
-	nextRev   int64
 	lookupErr error
 }
 
@@ -118,13 +117,21 @@ func (r *fakeComboRepo) InsertAttemptEvent(_ context.Context, event *ComboAttemp
 	return nil
 }
 
-func (r *fakeComboRepo) ListAttemptEvents(context.Context, int64, time.Time, int) ([]ComboAttemptEvent, error) {
-	out := make([]ComboAttemptEvent, 0, len(r.events))
-	for _, event := range r.events {
-		out = append(out, *event)
-	}
-	return out, nil
+func (r *fakeComboRepo) AggregateAttempts(context.Context, ComboDiagnosticsQuery) (*ComboDiagnostics, error) {
+	return &ComboDiagnostics{}, nil
 }
+
+func (r *fakeComboRepo) DeleteAttemptEventsBefore(context.Context, time.Time) error { return nil }
+
+func (r *fakeComboRepo) ListReservedAliases(context.Context) ([]string, error) {
+	aliases := make([]string, 0, len(r.byKey))
+	for alias := range r.byKey {
+		aliases = append(aliases, alias)
+	}
+	return aliases, nil
+}
+
+func (r *fakeComboRepo) AliasUsedByModel(context.Context, string) (bool, error) { return false, nil }
 
 func (r *fakeComboRepo) ListActiveAliasesForGroup(_ context.Context, groupID int64) ([]ComboAliasInfo, error) {
 	out := make([]ComboAliasInfo, 0)

@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,9 +55,11 @@ func (r ComboRequest) RequiredMedia() []string {
 
 type ComboTargetCandidate struct {
 	Target                 ComboTarget
+	Group                  *Group
 	GroupPlatform          string
 	GroupAllowlist         GroupModelAllowlist
 	ReadyAccounts          int
+	ReadyAccountIDs        []int64
 	TotalAccounts          int
 	Endpoints              []string
 	SupportsVision         bool
@@ -139,6 +142,8 @@ func ResolveComboEffort(target string, supported []string, reasoningRequired boo
 
 type ComboPlanEntry struct {
 	Target       ComboTarget
+	Group        *Group
+	AccountIDs   []int64
 	Effort       ComboEffortDecision
 	Resting      bool
 	RestingUntil time.Time
@@ -220,7 +225,7 @@ func ResolveComboPlan(
 			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonNoReadyAccounts})
 			continue
 		}
-		if req.AccessGroupID > 0 && !candidate.groupAllowedFor(req) {
+		if !candidate.groupAllowedFor(req) {
 			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonGroupNotAllowed})
 			continue
 		}
@@ -249,7 +254,7 @@ func ResolveComboPlan(
 			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonReasoningRequired})
 			continue
 		}
-		entry := ComboPlanEntry{Target: target, Effort: effort}
+		entry := ComboPlanEntry{Target: target, Group: candidate.Group, AccountIDs: candidate.ReadyAccountIDs, Effort: effort}
 		if candidate.restingAt(now) {
 			entry.Resting = true
 			entry.RestingUntil = candidate.RestingUntil
@@ -282,7 +287,7 @@ func ComboKeyForTarget(target ComboTarget) ComboTargetKey {
 }
 
 func (c ComboTargetCandidate) groupAllowedFor(req ComboRequest) bool {
-	if len(req.AllowedGroups) == 0 {
+	if req.AllowedGroups == nil {
 		return true
 	}
 	allowed, ok := req.AllowedGroups[c.Target.GroupID]
@@ -314,6 +319,9 @@ func comboPlatformSupportsAnthropicSurface(platform string) bool {
 func ComboEffortLevelsForTarget(platform, model, endpoint string) []string {
 	switch endpoint {
 	case CompositeRouteEndpointMessages, CompositeRouteEndpointCountTokens:
+		if levels := openAIComboEffortLevels(model); len(levels) > 0 {
+			return slices.DeleteFunc(levels, func(level string) bool { return level == ComboEffortMinimal })
+		}
 		return claude.EffortLevelsForModel(model)
 	case CompositeRouteEndpointResponses, CompositeRouteEndpointChatCompletions:
 		if levels := openAIComboEffortLevels(model); len(levels) > 0 {

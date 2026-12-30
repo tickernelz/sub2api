@@ -130,6 +130,9 @@ func ProvideGatewayHandler(
 	h.geminiCachedContentService = geminiCachedContentService
 	h.openAIHandler = openAIHandler
 	h.comboService = comboService
+	if openAIHandler != nil && comboService != nil {
+		openAIHandler.isComboAlias = comboService.IsReservedAlias
+	}
 	return h
 }
 

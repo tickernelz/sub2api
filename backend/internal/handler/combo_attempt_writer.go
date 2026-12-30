@@ -4,24 +4,49 @@ import (
 	"bytes"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
+const comboKeepaliveDelay = 10 * time.Second
+
 type comboAttemptWriter struct {
 	gin.ResponseWriter
 
 	protocol  string
 	streaming bool
+	client    *comboClientStream
 
-	committed bool
-	headers   http.Header
-	status    int
-	buffer    bytes.Buffer
-	scanned   int
-	failed    bool
+	committed   bool
+	committedAt time.Time
+	headers     http.Header
+	status      int
+	buffer      bytes.Buffer
+	scanned     int
+	failed      bool
+}
+
+type comboClientStream struct {
+	startedAt time.Time
+	opened    bool
+}
+
+func (s *comboClientStream) keepAlive(parent gin.ResponseWriter) {
+	if s == nil || time.Since(s.startedAt) < comboKeepaliveDelay {
+		return
+	}
+	if !s.opened {
+		parent.Header().Set("Content-Type", "text/event-stream")
+		parent.Header().Set("Cache-Control", "no-cache")
+		parent.Header().Set("X-Accel-Buffering", "no")
+		parent.WriteHeader(http.StatusOK)
+		s.opened = true
+	}
+	_, _ = parent.Write([]byte(": keepalive\n\n"))
+	parent.Flush()
 }
 
 type comboSSEFrameKind int
@@ -32,8 +57,9 @@ const (
 	comboSSEFrameError
 )
 
-func newComboAttemptWriter(parent gin.ResponseWriter, protocol string, streaming bool) *comboAttemptWriter {
+func newComboAttemptWriter(parent gin.ResponseWriter, protocol string, streaming bool, client *comboClientStream) *comboAttemptWriter {
 	return &comboAttemptWriter{
+		client:         client,
 		ResponseWriter: parent,
 		protocol:       protocol,
 		streaming:      streaming,
@@ -67,7 +93,7 @@ func (w *comboAttemptWriter) Write(data []byte) (int, error) {
 	if w.committed {
 		return w.ResponseWriter.Write(data)
 	}
-	w.buffer.Write(data)
+	_, _ = w.buffer.Write(data)
 	if w.streaming && w.bufferHasVisibleOutput() {
 		if err := w.commit(); err != nil {
 			return 0, err
@@ -107,13 +133,6 @@ func (w *comboAttemptWriter) Flush() {
 	}
 }
 
-func (w *comboAttemptWriter) committedBytes() int {
-	if w.committed {
-		return w.ResponseWriter.Size()
-	}
-	return w.buffer.Len()
-}
-
 func (w *comboAttemptWriter) bufferHasVisibleOutput() bool {
 	if !w.streaming || w.failed || w.status >= http.StatusBadRequest {
 		return false
@@ -131,20 +150,45 @@ func (w *comboAttemptWriter) bufferHasVisibleOutput() bool {
 		case comboSSEFrameError:
 			w.failed = true
 			return false
+		case comboSSEFramePrelude:
+			w.client.keepAlive(w.ResponseWriter)
 		}
 	}
+}
+
+func (w *comboAttemptWriter) holdsCompleteResponse() bool {
+	if w.failed || w.status >= http.StatusBadRequest || w.buffer.Len() == 0 {
+		return false
+	}
+	if !strings.Contains(w.headers.Get("Content-Type"), "text/event-stream") {
+		return true
+	}
+	if w.streaming {
+		return false
+	}
+	remaining := w.buffer.Bytes()
+	for size := comboSSEFrameLength(remaining); size > 0; size = comboSSEFrameLength(remaining) {
+		if classifyComboSSEFrame(w.protocol, string(remaining[:size])) == comboSSEFrameError {
+			return false
+		}
+		remaining = remaining[size:]
+	}
+	return true
 }
 
 func (w *comboAttemptWriter) commit() error {
 	if w.committed {
 		return nil
 	}
-	target := w.ResponseWriter.Header()
-	for key, values := range w.headers {
-		target[key] = append([]string(nil), values...)
-	}
 	w.committed = true
-	w.ResponseWriter.WriteHeader(w.status)
+	w.committedAt = time.Now()
+	if w.client == nil || !w.client.opened {
+		target := w.ResponseWriter.Header()
+		for key, values := range w.headers {
+			target[key] = append([]string(nil), values...)
+		}
+		w.ResponseWriter.WriteHeader(w.status)
+	}
 	if w.buffer.Len() > 0 {
 		if _, err := w.ResponseWriter.Write(w.buffer.Bytes()); err != nil {
 			return err

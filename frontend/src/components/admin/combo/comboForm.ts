@@ -144,3 +144,12 @@ export function moveComboTarget(targets: ComboTargetInput[], from: number, to: n
   next.splice(to, 0, moved)
   return next
 }
+
+export function formatComboRate(rate: number | null): string {
+  return rate === null ? '–' : `${(rate * 100).toFixed(rate === 1 || rate === 0 ? 0 : 1)}%`
+}
+
+export function formatComboDuration(milliseconds: number | null): string {
+  if (milliseconds === null) return '–'
+  return milliseconds < 1000 ? `${Math.round(milliseconds)} ms` : `${(milliseconds / 1000).toFixed(1)} s`
+}

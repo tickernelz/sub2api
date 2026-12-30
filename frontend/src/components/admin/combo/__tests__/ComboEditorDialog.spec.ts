@@ -11,7 +11,8 @@ const api = vi.hoisted(() => ({
   get: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
-  preview: vi.fn()
+  preview: vi.fn(),
+  diagnostics: vi.fn()
 }))
 
 vi.mock('@/api/admin/combos', () => ({ default: api }))
@@ -68,6 +69,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   document.body.innerHTML = ''
   api.get.mockResolvedValue(structuredClone(savedCombo))
+  api.diagnostics.mockResolvedValue({ targets: [] })
   api.preview.mockResolvedValue({ endpoint: 'messages', rejected: false, media: [], rows: [] })
 })
 

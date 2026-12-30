@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"sync"
 )
 
@@ -11,6 +13,8 @@ type ComboRequestScope struct {
 
 	mu               sync.Mutex
 	admitted         bool
+	refused          bool
+	platformLimited  bool
 	checkedPlatforms map[string]struct{}
 }
 
@@ -35,6 +39,11 @@ func (s *ComboRequestScope) checkEligibility(platform string, full func() error,
 	defer s.mu.Unlock()
 	if !s.admitted {
 		if err := full(); err != nil {
+			if isUserPlatformQuotaExhausted(err) {
+				s.platformLimited = true
+			} else {
+				s.refused = true
+			}
 			return err
 		}
 		s.admitted = true
@@ -49,6 +58,19 @@ func (s *ComboRequestScope) checkEligibility(platform string, full func() error,
 	}
 	s.checkedPlatforms[platform] = struct{}{}
 	return nil
+}
+
+// StopsRequest reports whether the failure concerns the caller rather than the attempted model.
+func (s *ComboRequestScope) StopsRequest(status int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refused || status == http.StatusTooManyRequests && !s.admitted && !s.platformLimited
+}
+
+func isUserPlatformQuotaExhausted(err error) bool {
+	return errors.Is(err, ErrUserPlatformDailyQuotaExhausted) ||
+		errors.Is(err, ErrUserPlatformWeeklyQuotaExhausted) ||
+		errors.Is(err, ErrUserPlatformMonthlyQuotaExhausted)
 }
 
 func comboScopeOf(apiKey *APIKey) *ComboRequestScope {

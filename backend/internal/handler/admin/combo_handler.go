@@ -223,6 +223,19 @@ func (h *ComboHandler) Preview(c *gin.Context) {
 	c.JSON(http.StatusOK, response.Response{Code: 0, Message: "success", Data: plan})
 }
 
+func (h *ComboHandler) Diagnostics(c *gin.Context) {
+	id, ok := parseComboID(c)
+	if !ok {
+		return
+	}
+	report, err := h.comboService.Diagnostics(c.Request.Context(), id, c.Query("period"), strings.TrimSpace(c.Query("endpoint")))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, report)
+}
+
 func parseComboID(c *gin.Context) (int64, bool) {
 	raw := strings.TrimSpace(c.Param("id"))
 	id, err := strconv.ParseInt(raw, 10, 64)

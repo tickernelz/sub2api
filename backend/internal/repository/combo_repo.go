@@ -66,7 +66,7 @@ WHERE deleted_at IS NULL`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	summaries := make([]service.ComboSummary, 0)
 	for rows.Next() {
@@ -162,16 +162,16 @@ FROM combo_model_targets WHERE combo_id = $1 ORDER BY position`, combo.ID)
 	for targetRows.Next() {
 		var target service.ComboTarget
 		if err := targetRows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.CreatedAt, &target.UpdatedAt); err != nil {
-			targetRows.Close()
+			_ = targetRows.Close()
 			return nil, err
 		}
 		combo.Targets = append(combo.Targets, target)
 	}
 	if err := targetRows.Err(); err != nil {
-		targetRows.Close()
+		_ = targetRows.Close()
 		return nil, err
 	}
-	targetRows.Close()
+	_ = targetRows.Close()
 
 	groupRows, err := tx.QueryContext(ctx, `
 SELECT group_id FROM combo_access_groups WHERE combo_id = $1 ORDER BY group_id`, combo.ID)
@@ -231,7 +231,7 @@ FROM combo_model_targets`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := make(map[int64][]service.ComboTarget)
 	for rows.Next() {
@@ -250,7 +250,7 @@ SELECT group_id FROM combo_access_groups WHERE combo_id = $1 ORDER BY group_id`,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	ids := make([]int64, 0)
 	for rows.Next() {
@@ -444,37 +444,9 @@ INSERT INTO combo_attempt_events (
 	return err
 }
 
-func (r *comboRepository) ListAttemptEvents(ctx context.Context, comboID int64, since time.Time, limit int) ([]service.ComboAttemptEvent, error) {
-	if limit <= 0 || limit > 5000 {
-		limit = 1000
-	}
-	rows, err := r.db.QueryContext(ctx, `
-SELECT id, combo_id, combo_key, combo_target_id, request_id, api_type, group_id, model_id,
-       account_id, outcome, reason, error_class, attempt_number, duration_ms,
-       first_token_ms, target_effort, effective_effort, combo_revision, created_at
-FROM combo_attempt_events
-WHERE combo_id = $1 AND created_at >= $2
-ORDER BY created_at DESC
-LIMIT $3`, comboID, since, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := make([]service.ComboAttemptEvent, 0)
-	for rows.Next() {
-		var event service.ComboAttemptEvent
-		if err := rows.Scan(
-			&event.ID, &event.ComboID, &event.ComboKey, &event.ComboTargetID, &event.RequestID, &event.APIType,
-			&event.GroupID, &event.ModelID, &event.AccountID, &event.Outcome, &event.Reason, &event.ErrorClass,
-			&event.AttemptNumber, &event.DurationMs, &event.FirstTokenMs, &event.TargetEffort, &event.EffectiveEffort,
-			&event.ComboRevision, &event.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		out = append(out, event)
-	}
-	return out, rows.Err()
+func (r *comboRepository) DeleteAttemptEventsBefore(ctx context.Context, before time.Time) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM combo_attempt_events WHERE created_at < $1`, before)
+	return err
 }
 
 func (r *comboRepository) ListActiveAliasesForGroup(ctx context.Context, groupID int64) ([]service.ComboAliasInfo, error) {
@@ -494,7 +466,7 @@ ORDER BY c.combo_key`, groupID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := make([]service.ComboAliasInfo, 0)
 	for rows.Next() {
@@ -505,4 +477,44 @@ ORDER BY c.combo_key`, groupID)
 		out = append(out, alias)
 	}
 	return out, rows.Err()
+}
+
+func (r *comboRepository) ListReservedAliases(ctx context.Context) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+SELECT DISTINCT c.combo_key
+FROM combo_models c
+WHERE c.deleted_at IS NULL
+   OR NOT EXISTS (
+     SELECT 1 FROM accounts a
+     WHERE a.deleted_at IS NULL
+       AND jsonb_exists(a.credentials->'model_mapping', c.combo_key)
+   )`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	aliases := make([]string, 0)
+	for rows.Next() {
+		var alias string
+		if err := rows.Scan(&alias); err != nil {
+			return nil, err
+		}
+		aliases = append(aliases, alias)
+	}
+	return aliases, rows.Err()
+}
+
+func (r *comboRepository) AliasUsedByModel(ctx context.Context, comboKey string) (bool, error) {
+	var used bool
+	err := r.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM accounts
+    WHERE deleted_at IS NULL AND jsonb_exists(credentials->'model_mapping', $1)
+  )
+  OR EXISTS (
+    SELECT 1 FROM composite_model_routes
+    WHERE deleted_at IS NULL AND match_type = 'exact' AND LOWER(public_model) = $1
+  )`, comboKey).Scan(&used)
+	return used, err
 }

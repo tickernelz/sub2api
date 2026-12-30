@@ -15,7 +15,7 @@ func TestComboAttemptWriterBuffersPreludeAndCommitsOnVisibleOutput(t *testing.T)
 	c, _ := gin.CreateTestContext(recorder)
 	c.Writer = &comboTestResponseWriter{ResponseWriter: c.Writer, recorder: recorder}
 
-	writer := newComboAttemptWriter(c.Writer, service.CompositeRouteEndpointMessages, true)
+	writer := newComboAttemptWriter(c.Writer, service.CompositeRouteEndpointMessages, true, nil)
 	prelude := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{}}\n\n"
 	if _, err := writer.WriteString(prelude); err != nil {
 		t.Fatalf("write prelude: %v", err)
@@ -50,7 +50,7 @@ func TestComboAttemptWriterDiscardsUncommittedAttempt(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Writer = &comboTestResponseWriter{ResponseWriter: c.Writer, recorder: recorder}
 
-	writer := newComboAttemptWriter(c.Writer, service.CompositeRouteEndpointResponses, true)
+	writer := newComboAttemptWriter(c.Writer, service.CompositeRouteEndpointResponses, true, nil)
 	prelude := "event: response.created\ndata: {\"type\":\"response.created\"}\n\n"
 	if _, err := writer.WriteString(prelude); err != nil {
 		t.Fatalf("write prelude: %v", err)
@@ -78,7 +78,7 @@ func TestComboAttemptWriterNonStreamHoldsWholeBodyUntilCommit(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Writer = &comboTestResponseWriter{ResponseWriter: c.Writer, recorder: recorder}
 
-	writer := newComboAttemptWriter(c.Writer, service.CompositeRouteEndpointChatCompletions, false)
+	writer := newComboAttemptWriter(c.Writer, service.CompositeRouteEndpointChatCompletions, false, nil)
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(http.StatusOK)
 	if _, err := writer.WriteString(`{"id":"x"}`); err != nil {
@@ -104,7 +104,7 @@ func TestComboAttemptWriterSendsVisibleChatDeltaImmediately(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Writer = &comboTestResponseWriter{ResponseWriter: c.Writer, recorder: recorder}
 
-	writer := newComboAttemptWriter(c.Writer, service.CompositeRouteEndpointChatCompletions, true)
+	writer := newComboAttemptWriter(c.Writer, service.CompositeRouteEndpointChatCompletions, true, nil)
 	roleChunk := "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n"
 	if _, err := writer.WriteString(roleChunk); err != nil {
 		t.Fatalf("write role chunk: %v", err)

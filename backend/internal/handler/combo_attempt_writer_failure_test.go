@@ -14,7 +14,7 @@ func newComboWriterFixture(t *testing.T, protocol string) (*comboAttemptWriter, 
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	return newComboAttemptWriter(c.Writer, protocol, true), recorder
+	return newComboAttemptWriter(c.Writer, protocol, true, nil), recorder
 }
 
 func TestComboAttemptWriterHoldsFailuresBeforeOutput(t *testing.T) {

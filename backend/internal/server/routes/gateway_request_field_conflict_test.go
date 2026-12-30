@@ -34,10 +34,10 @@ func TestGatewayRoutesRejectConflictingFieldsMountedOnEveryGatewayRoute(t *testi
 
 	// 带合成路由改写的链：歧义拒绝必须在改写之前。
 	for _, chain := range []string{
-		`gateway.Use(rejectConflictingFields)` + "\n\t" + `gateway.Use(compositeTarget)`,
-		`gemini.Use(rejectConflictingFields)` + "\n\t" + `gemini.Use(compositeGeminiTarget)`,
-		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)`,
-		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)`,
+		`gateway.Use(rejectConflictingFields)` + "\n\t" + `gateway.Use(comboRoute)` + "\n\t" + `gateway.Use(compositeTarget)`,
+		`gemini.Use(rejectConflictingFields)` + "\n\t" + `gemini.Use(comboRoute)` + "\n\t" + `gemini.Use(compositeGeminiTarget)`,
+		`groupModelAllowlist, rejectConflictingFields, comboRoute, compositeTarget, requireGroupAnthropic, handler)`,
+		`groupModelAllowlist, rejectConflictingFields, comboRoute, compositeTarget, requireGroupAnthropic)`,
 	} {
 		require.Contains(t, source, chain)
 	}

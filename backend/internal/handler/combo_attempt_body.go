@@ -114,6 +114,9 @@ func prependJSONArrayItem(body []byte, path string, rawItem string) ([]byte, err
 
 func applyComboEffort(body []byte, endpoint string, effort service.ComboEffortDecision) ([]byte, error) {
 	level := strings.ToLower(strings.TrimSpace(effort.Effective))
+	if level == "" && !effort.Omitted {
+		return body, nil
+	}
 	if effort.Omitted {
 		level = ""
 	}
@@ -154,4 +157,20 @@ func applyOpenAIComboEffortField(body []byte, primaryPath, secondaryPath, level 
 		return nil, err
 	}
 	return sjson.SetBytes(body, primaryPath, level)
+}
+
+func comboRequestedEffort(body []byte, endpoint string) string {
+	paths := []string{"reasoning_effort", "reasoning.effort"}
+	switch endpoint {
+	case service.CompositeRouteEndpointMessages, service.CompositeRouteEndpointCountTokens:
+		paths = []string{"output_config.effort"}
+	case service.CompositeRouteEndpointResponses:
+		paths = []string{"reasoning.effort", "reasoning_effort"}
+	}
+	for _, path := range paths {
+		if value := strings.TrimSpace(gjson.GetBytes(body, path).String()); value != "" {
+			return value
+		}
+	}
+	return ""
 }

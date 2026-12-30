@@ -53,18 +53,20 @@ type ComboExecutionRequest struct {
 	HasImage        bool
 	HasVideo        bool
 	RequestedEffort string
+	CanUseGroup     func(ctx context.Context, group *Group) bool
 	Runner          ComboAttemptRunner
 }
 
 type ComboExecutionResult struct {
-	Outcome      ComboAttemptOutcome
-	Success      bool
-	Attempted    bool
-	Rejected     bool
-	RejectReason string
-	StopReason   string
-	Revision     int64
-	Attempts     int
+	Outcome        ComboAttemptOutcome
+	Success        bool
+	Attempted      bool
+	Rejected       bool
+	RejectReason   string
+	StopReason     string
+	LastErrorClass string
+	Revision       int64
+	Attempts       int
 }
 
 type ComboOrchestrator struct {
@@ -109,6 +111,7 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 			HasImage:        req.HasImage,
 			HasVideo:        req.HasVideo,
 			RequestedEffort: req.RequestedEffort,
+			CanUseGroup:     req.CanUseGroup,
 		})
 		if err != nil {
 			if !result.Attempted {
@@ -135,12 +138,19 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 		if !ok {
 			if !result.Attempted {
 				result.Rejected = true
-				result.RejectReason = ComboSkipReasonNoReadyAccounts
+				result.RejectReason = comboRejectReason(plan.Skipped)
 			}
 			result.Outcome = lastOutcome
 			return result
 		}
 		key := ComboKeyForTarget(entry.Target)
+		if len(failedAccounts[key]) > 0 && !hasUntriedComboAccount(entry, failedAccounts[key]) {
+			if result.LastErrorClass == ComboErrorClassAccount {
+				exhausted[key] = struct{}{}
+				continue
+			}
+			delete(failedAccounts, key)
+		}
 		attemptsByTarget[key]++
 		attemptNumber := attemptsByTarget[key]
 
@@ -196,6 +206,7 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 		decision := DecideComboRetry(failure, attemptNumber, maxAttempts, retryWindow)
 		record.Outcome = "failure"
 		record.ErrorClass = decision.ErrorClass
+		result.LastErrorClass = decision.ErrorClass
 		if record.Reason == "" {
 			record.Reason = decision.Reason
 		}
@@ -210,8 +221,13 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 			outcome.Committed = true
 			result.Outcome = outcome
 			return result
+		case ComboActionStopRequest:
+			result.StopReason = decision.ErrorClass
+			return result
 		}
-		o.service.ApplyComboTargetFailure(ctx, entry.Target.GroupID, entry.Target.ModelID)
+		if comboFailureCountsAgainstModel(decision.ErrorClass) {
+			o.service.ApplyComboTargetFailure(ctx, entry.Target.GroupID, entry.Target.ModelID)
+		}
 		switch decision.Action {
 		case ComboActionRetryModel:
 			continue
@@ -221,6 +237,32 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 	}
 	result.Outcome = lastOutcome
 	return result
+}
+
+func hasUntriedComboAccount(entry ComboPlanEntry, tried map[int64]struct{}) bool {
+	for _, accountID := range entry.AccountIDs {
+		if _, failed := tried[accountID]; !failed {
+			return true
+		}
+	}
+	return false
+}
+
+func comboRejectReason(skipped []ComboPlanSkip) string {
+	reason := ""
+	for _, skip := range skipped {
+		switch skip.Reason {
+		case ComboSkipReasonNoReadyAccounts, ComboSkipReasonResting:
+			return ComboSkipReasonNoReadyAccounts
+		}
+		if reason == "" {
+			reason = skip.Reason
+		}
+	}
+	if reason == "" {
+		return ComboSkipReasonNoReadyAccounts
+	}
+	return reason
 }
 
 func nextComboEntry(

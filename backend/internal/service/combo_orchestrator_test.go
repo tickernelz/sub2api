@@ -14,7 +14,7 @@ type orchestratorGroupRepo struct {
 	groups map[int64]*Group
 }
 
-func (r *orchestratorGroupRepo) GetByID(_ context.Context, id int64) (*Group, error) {
+func (r *orchestratorGroupRepo) GetByIDLite(_ context.Context, id int64) (*Group, error) {
 	group, ok := r.groups[id]
 	if !ok {
 		return nil, ErrGroupNotFound
@@ -341,4 +341,59 @@ func TestComboOrchestratorRestingModelSkippedOnNextRequest(t *testing.T) {
 	require.True(t, second.Success)
 	require.Len(t, next.calls, 1)
 	require.Equal(t, int64(102), next.calls[0].Entry.Target.GroupID)
+}
+
+func TestComboOrchestratorMovesOnWhenEveryAccountIsLimited(t *testing.T) {
+	combo := comboRuntimeTestModel()
+	svc, _, _ := orchestratorFixture(combo, map[int64]int{101: 1, 102: 1})
+	runner := &scriptedComboRunner{outcomes: []ComboAttemptOutcome{{StatusCode: http.StatusTooManyRequests, Error: ErrComboInvalid}, {}}}
+
+	result := NewComboOrchestrator(svc).Execute(context.Background(), ComboExecutionRequest{
+		ComboKey: combo.ComboKey, Endpoint: CompositeRouteEndpointMessages, Runner: runner,
+	})
+
+	require.True(t, result.Success)
+	require.Len(t, runner.calls, 2)
+	require.Equal(t, int64(102), runner.calls[1].Entry.Target.GroupID)
+}
+
+func TestComboOrchestratorStopsWhenTheKeyIsRefused(t *testing.T) {
+	combo := comboRuntimeTestModel()
+	svc, _, _ := orchestratorFixture(combo, map[int64]int{101: 1, 102: 1})
+	runner := &scriptedComboRunner{outcomes: []ComboAttemptOutcome{{StatusCode: http.StatusForbidden, Error: ErrComboInvalid, ErrorClass: ComboErrorClassBlocked}}}
+
+	result := NewComboOrchestrator(svc).Execute(context.Background(), ComboExecutionRequest{
+		ComboKey: combo.ComboKey, Endpoint: CompositeRouteEndpointMessages, Runner: runner,
+	})
+
+	require.False(t, result.Success)
+	require.Len(t, runner.calls, 1)
+}
+
+func TestComboOrchestratorSkipsGroupsTheUserCannotUse(t *testing.T) {
+	combo := comboRuntimeTestModel()
+	svc, _, _ := orchestratorFixture(combo, map[int64]int{101: 1, 102: 1})
+	runner := &scriptedComboRunner{}
+
+	result := NewComboOrchestrator(svc).Execute(context.Background(), ComboExecutionRequest{
+		ComboKey: combo.ComboKey, Endpoint: CompositeRouteEndpointMessages, Runner: runner,
+		CanUseGroup: func(_ context.Context, group *Group) bool { return group.ID == 102 },
+	})
+
+	require.True(t, result.Success)
+	require.Len(t, runner.calls, 1)
+	require.Equal(t, int64(102), runner.calls[0].Entry.Target.GroupID)
+}
+
+func TestComboOrchestratorDoesNotRestModelsForRefusedRequests(t *testing.T) {
+	combo := comboRuntimeTestModel()
+	svc, _, _ := orchestratorFixture(combo, map[int64]int{101: 1, 102: 1})
+	for range 3 {
+		runner := &scriptedComboRunner{outcomes: []ComboAttemptOutcome{{StatusCode: http.StatusBadRequest, Error: ErrComboInvalid}, {}}}
+		result := NewComboOrchestrator(svc).Execute(context.Background(), ComboExecutionRequest{
+			ComboKey: combo.ComboKey, Endpoint: CompositeRouteEndpointMessages, Runner: runner,
+		})
+		require.True(t, result.Success)
+		require.Equal(t, int64(101), runner.calls[0].Entry.Target.GroupID)
+	}
 }

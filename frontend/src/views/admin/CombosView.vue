@@ -68,6 +68,9 @@
               <button type="button" class="combo-action" :aria-label="t('admin.combos.usage.open', { key: row.combo_key })" @click="usageCombo = row">
                 <Icon name="play" size="sm" />
               </button>
+              <button type="button" class="combo-action" :aria-label="t('admin.combos.diagnostics.open', { key: row.combo_key })" @click="diagnosticsCombo = row">
+                <Icon name="chart" size="sm" />
+              </button>
               <button type="button" class="combo-action" :aria-label="t('admin.combos.edit', { key: row.combo_key })" @click="openEditor(row.id)">
                 <Icon name="edit" size="sm" />
               </button>
@@ -96,6 +99,7 @@
     </TablePageLayout>
 
     <ComboEditorDialog :show="editorOpen" :combo-id="editingId" :groups="groups" @close="editorOpen = false" @saved="onSaved" />
+    <ComboDiagnosticsDialog :combo="diagnosticsCombo" :groups="groups" @close="diagnosticsCombo = null" @edit="editFromDiagnostics" />
     <ComboUsageDialog :combo="usageCombo" @close="usageCombo = null" />
     <ConfirmDialog
       :show="deleting !== null"
@@ -114,6 +118,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
+import ComboDiagnosticsDialog from '@/components/admin/combo/ComboDiagnosticsDialog.vue'
 import ComboEditorDialog from '@/components/admin/combo/ComboEditorDialog.vue'
 import ComboUsageDialog from '@/components/admin/combo/ComboUsageDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -143,6 +148,7 @@ const search = ref('')
 const statusFilter = ref<ComboStatus | ''>('')
 const editorOpen = ref(false)
 const editingId = ref<number | null>(null)
+const diagnosticsCombo = ref<ComboSummary | null>(null)
 const usageCombo = ref<ComboSummary | null>(null)
 const deleting = ref<ComboSummary | null>(null)
 const busyId = ref<number | null>(null)
@@ -199,6 +205,11 @@ async function load() {
 function openEditor(id: number | null) {
   editingId.value = id
   editorOpen.value = true
+}
+
+function editFromDiagnostics(id: number) {
+  diagnosticsCombo.value = null
+  openEditor(id)
 }
 
 function onSaved(combo: ComboModel) {

@@ -103,6 +103,40 @@ export interface ComboPreview {
   rows: ComboPreviewRow[]
 }
 
+export type ComboDiagnosticsPeriod = '1h' | '24h' | '7d'
+
+export interface ComboTargetMetrics extends ComboTargetInput {
+  position: number
+  attempts: number
+  successes: number
+  canceled: number
+  success_rate: number | null
+  latency_p50_ms: number | null
+  latency_p95_ms: number | null
+  first_token_p50_ms: number | null
+  first_token_p95_ms: number | null
+  fallback_in: number
+  fallback_out: number
+  errors: Record<string, number>
+  last_error_class?: string
+  last_error_at?: string
+  advice?: 'errors' | 'latency'
+}
+
+export interface ComboAttemptError extends ComboTargetInput {
+  id: number
+  error_class: string
+  duration_ms: number
+  created_at: string
+}
+
+export interface ComboDiagnostics {
+  totals: { requests: number; succeeded: number; canceled: number; fallbacks: number }
+  targets: ComboTargetMetrics[]
+  trend: Array<{ at: string; requests: number; failed: number }>
+  recent_errors: ComboAttemptError[]
+}
+
 export async function list(): Promise<ComboSummary[]> {
   const { data } = await apiClient.get<ComboSummary[] | null>('/admin/combos', {
     params: { include_inactive: true }
@@ -139,4 +173,17 @@ export async function preview(payload: ComboPreviewRequest, signal?: AbortSignal
   return data
 }
 
-export default { list, get, create, update, setStatus, remove, preview }
+export async function diagnostics(
+  id: number,
+  period: ComboDiagnosticsPeriod,
+  endpoint: ComboEndpoint | '' = '',
+  signal?: AbortSignal
+): Promise<ComboDiagnostics> {
+  const { data } = await apiClient.get<ComboDiagnostics>(`/admin/combos/${id}/diagnostics`, {
+    params: { period, endpoint: endpoint || undefined },
+    signal
+  })
+  return data
+}
+
+export default { list, get, create, update, setStatus, remove, preview, diagnostics }

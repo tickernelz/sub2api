@@ -16,6 +16,8 @@ const (
 	ComboErrorClassCanceled     = "canceled"
 	ComboErrorClassUnsupported  = "unsupported_input"
 	ComboErrorClassUnknown      = "unknown"
+	ComboErrorClassUnavailable  = "unavailable"
+	ComboErrorClassBlocked      = "request_blocked"
 	ComboErrorClassPartialWrite = "partial_output"
 )
 
@@ -27,6 +29,7 @@ const (
 	ComboActionNextModel     ComboNextAction = "next_model"
 	ComboActionStopCanceled  ComboNextAction = "stop_canceled"
 	ComboActionStopPartial   ComboNextAction = "stop_partial_output"
+	ComboActionStopRequest   ComboNextAction = "stop_request"
 	ComboActionStopExhausted ComboNextAction = "stop_exhausted"
 )
 
@@ -43,6 +46,15 @@ type ComboRetryDecision struct {
 	Action     ComboNextAction
 	ErrorClass string
 	Reason     string
+}
+
+func comboFailureCountsAgainstModel(class string) bool {
+	switch class {
+	case ComboErrorClassRejected, ComboErrorClassUnsupported, ComboErrorClassUnavailable:
+		return false
+	default:
+		return true
+	}
 }
 
 func ClassifyComboFailure(failure ComboAttemptFailure) string {
@@ -63,6 +75,7 @@ func ClassifyComboFailure(failure ComboAttemptFailure) string {
 		return ComboErrorClassAccount
 	case http.StatusBadRequest,
 		http.StatusNotFound,
+		http.StatusRequestEntityTooLarge,
 		http.StatusUnprocessableEntity:
 		return ComboErrorClassRejected
 	case http.StatusRequestTimeout:
@@ -129,7 +142,11 @@ func DecideComboRetry(failure ComboAttemptFailure, attemptsUsed int, maxAttempts
 		decision.Action = ComboActionStopPartial
 		decision.Reason = "output already sent to client"
 		return decision
-	case ComboErrorClassRejected, ComboErrorClassTimeout, ComboErrorClassUnsupported:
+	case ComboErrorClassBlocked:
+		decision.Action = ComboActionStopRequest
+		decision.Reason = "request refused for this key"
+		return decision
+	case ComboErrorClassRejected, ComboErrorClassTimeout, ComboErrorClassUnsupported, ComboErrorClassUnavailable:
 		decision.Action = ComboActionNextModel
 		decision.Reason = "no retry for " + class
 		return decision

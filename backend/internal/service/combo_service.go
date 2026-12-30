@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -19,8 +20,11 @@ type ComboRepository interface {
 	SoftDelete(ctx context.Context, id int64) error
 	UpdateStatus(ctx context.Context, id int64, status string, expectedRevision int64) (*ComboModel, error)
 	InsertAttemptEvent(ctx context.Context, event *ComboAttemptEvent) error
-	ListAttemptEvents(ctx context.Context, comboID int64, since time.Time, limit int) ([]ComboAttemptEvent, error)
+	AggregateAttempts(ctx context.Context, query ComboDiagnosticsQuery) (*ComboDiagnostics, error)
+	DeleteAttemptEventsBefore(ctx context.Context, before time.Time) error
 	ListActiveAliasesForGroup(ctx context.Context, groupID int64) ([]ComboAliasInfo, error)
+	ListReservedAliases(ctx context.Context) ([]string, error)
+	AliasUsedByModel(ctx context.Context, comboKey string) (bool, error)
 }
 
 type ComboService struct {
@@ -31,6 +35,8 @@ type ComboService struct {
 	cfg         *config.Config
 	stateStore  ComboStateStore
 	nowFn       func() time.Time
+	aliases     comboAliasIndex
+	lastPrune   atomic.Int64
 }
 
 func NewComboService(
@@ -55,10 +61,9 @@ func ProvideComboService(
 	accountRepo AccountRepository,
 	routeRepo CompositeModelRouteRepository,
 	cfg *config.Config,
-	stateStore ComboStateStore,
 ) *ComboService {
 	svc := NewComboService(repo, groupRepo, accountRepo, routeRepo)
-	svc.ConfigureRuntime(cfg, stateStore)
+	svc.ConfigureRuntime(cfg, nil)
 	return svc
 }
 
@@ -115,6 +120,10 @@ func (s *ComboService) Create(ctx context.Context, combo *ComboModel) (*ComboMod
 			return nil, err
 		}
 	}
+	if err := s.ensureAliasAvailable(ctx, combo.ComboKey); err != nil {
+		return nil, err
+	}
+	defer s.aliases.invalidate()
 	return s.repo.Create(ctx, combo)
 }
 
@@ -136,6 +145,10 @@ func (s *ComboService) Update(ctx context.Context, combo *ComboModel, expectedRe
 			return nil, err
 		}
 	}
+	if err := s.ensureAliasAvailable(ctx, combo.ComboKey); err != nil {
+		return nil, err
+	}
+	defer s.aliases.invalidate()
 	return s.repo.Update(ctx, combo, expectedRevision)
 }
 
@@ -160,6 +173,7 @@ func (s *ComboService) Delete(ctx context.Context, id int64) error {
 	if s == nil || s.repo == nil {
 		return ErrComboNotFound
 	}
+	defer s.aliases.invalidate()
 	return s.repo.SoftDelete(ctx, id)
 }
 

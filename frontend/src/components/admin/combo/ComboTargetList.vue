@@ -34,6 +34,16 @@
               <PlatformIcon v-if="groupOf(target)" :platform="groupOf(target)!.platform" size="xs" />
               <span class="break-words">{{ groupOf(target)?.name ?? t('admin.combos.editor.unknownGroup', { id: target.group_id }) }}</span>
             </p>
+            <p v-if="metricsOf(target)?.attempts" class="mt-1 text-xs" :class="metricsOf(target)!.advice ? 'text-amber-700 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400'">
+              {{
+                t('admin.combos.editor.lastDay', {
+                  rate: formatComboRate(metricsOf(target)!.success_rate),
+                  latency: formatComboDuration(metricsOf(target)!.latency_p50_ms),
+                  errors: errorCount(metricsOf(target)!)
+                })
+              }}
+              <template v-if="metricsOf(target)!.advice">{{ t(`admin.combos.diagnostics.advice.${metricsOf(target)!.advice}`) }}</template>
+            </p>
             <div v-if="rowOf(target)" class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
               <span class="combo-chip" :class="readyClass(rowOf(target)!)">
                 {{ t('admin.combos.editor.accountsReady', { ready: rowOf(target)!.ready_accounts, total: rowOf(target)!.total_accounts }) }}
@@ -97,8 +107,8 @@ import { VueDraggable } from 'vue-draggable-plus'
 import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import type { AdminGroup } from '@/types'
-import type { ComboPreviewRow, ComboTargetInput } from '@/api/admin/combos'
-import { comboTargetKey, moveComboTarget } from './comboForm'
+import type { ComboPreviewRow, ComboTargetInput, ComboTargetMetrics } from '@/api/admin/combos'
+import { comboTargetKey, formatComboDuration, formatComboRate, moveComboTarget } from './comboForm'
 
 type Direction = 'up' | 'down'
 
@@ -106,6 +116,7 @@ const props = defineProps<{
   modelValue: ComboTargetInput[]
   groups: AdminGroup[]
   previewRows: ComboPreviewRow[]
+  metrics?: ComboTargetMetrics[]
 }>()
 
 const emit = defineEmits<{
@@ -119,6 +130,8 @@ const moveButtons = new Map<string, HTMLButtonElement>()
 const groupsById = computed(() => new Map(props.groups.map((group) => [group.id, group])))
 const rowsByKey = computed(() => new Map(props.previewRows.map((row) => [comboTargetKey(row), row])))
 
+const metricsByKey = computed(() => new Map((props.metrics ?? []).map((metrics) => [comboTargetKey(metrics), metrics])))
+
 const sortableTargets = computed({
   get: () => props.modelValue,
   set: (value: ComboTargetInput[]) => emit('update:modelValue', value)
@@ -130,6 +143,14 @@ function groupOf(target: ComboTargetInput) {
 
 function rowOf(target: ComboTargetInput) {
   return rowsByKey.value.get(comboTargetKey(target))
+}
+
+function metricsOf(target: ComboTargetInput) {
+  return metricsByKey.value.get(comboTargetKey(target))
+}
+
+function errorCount(metrics: ComboTargetMetrics) {
+  return metrics.attempts - metrics.successes - metrics.canceled
 }
 
 function capabilityLabel(row: ComboPreviewRow, supported: boolean) {

@@ -1,11 +1,82 @@
 package service
 
-import "context"
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+)
+
+const comboAliasIndexTTL = 5 * time.Second
 
 type ComboAliasInfo struct {
 	ComboKey    string
 	DisplayName string
 	Status      string
+}
+
+type comboAliasIndex struct {
+	mu       sync.Mutex
+	keys     map[string]struct{}
+	loadedAt time.Time
+}
+
+func (i *comboAliasIndex) invalidate() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.loadedAt = time.Time{}
+}
+
+func (i *comboAliasIndex) load(ctx context.Context, repo ComboRepository, now time.Time) map[string]struct{} {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.loadedAt.IsZero() && now.Sub(i.loadedAt) < comboAliasIndexTTL {
+		return i.keys
+	}
+	aliases, err := repo.ListReservedAliases(ctx)
+	if err != nil {
+		return i.keys
+	}
+	keys := make(map[string]struct{}, len(aliases))
+	for _, alias := range aliases {
+		keys[strings.ToLower(strings.TrimSpace(alias))] = struct{}{}
+	}
+	i.keys, i.loadedAt = keys, now
+	return keys
+}
+
+func (s *ComboService) HasReservedAliases(ctx context.Context) bool {
+	return s != nil && s.repo != nil && len(s.aliases.load(ctx, s.repo, s.now())) > 0
+}
+
+// IsReservedAlias reports whether a model name belongs to a combo, including inactive and deleted ones.
+func (s *ComboService) IsReservedAlias(ctx context.Context, model string) bool {
+	if s == nil || s.repo == nil {
+		return false
+	}
+	_, reserved := s.aliases.load(ctx, s.repo, s.now())[strings.ToLower(strings.TrimSpace(model))]
+	return reserved
+}
+
+func (s *ComboService) ensureAliasAvailable(ctx context.Context, comboKey string) error {
+	if slices.Contains(claude.DefaultModelIDs(), comboKey) ||
+		slices.Contains(openai.DefaultModelIDs(), comboKey) ||
+		slices.Contains(xai.DefaultModelIDs(), comboKey) {
+		return ErrComboAliasBusy
+	}
+	used, err := s.repo.AliasUsedByModel(ctx, comboKey)
+	if err != nil {
+		return err
+	}
+	if used {
+		return ErrComboAliasBusy
+	}
+	return nil
 }
 
 func (s *ComboService) ListActiveAliasesForGroup(ctx context.Context, groupID int64) ([]ComboAliasInfo, error) {

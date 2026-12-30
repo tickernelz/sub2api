@@ -42,6 +42,7 @@ type ComboPlanRequest struct {
 	HasImage        bool
 	HasVideo        bool
 	RequestedEffort string
+	CanUseGroup     func(ctx context.Context, group *Group) bool
 	Now             time.Time
 }
 
@@ -82,6 +83,7 @@ func (b *ComboPlanBuilder) Rebuild(ctx context.Context, req ComboPlanRequest) (C
 		return plan, err
 	}
 	resolved := ResolveComboPlan(combo, ComboRequest{
+		AllowedGroups:   comboAllowedGroups(ctx, candidates, req),
 		Endpoint:        req.Endpoint,
 		AccessGroupID:   req.AccessGroupID,
 		HasImage:        req.HasImage,
@@ -104,6 +106,23 @@ func (b *ComboPlanBuilder) Rebuild(ctx context.Context, req ComboPlanRequest) (C
 		})
 	}
 	return plan, nil
+}
+
+func comboAllowedGroups(ctx context.Context, candidates map[ComboTargetKey]ComboTargetCandidate, req ComboPlanRequest) map[int64]bool {
+	if req.CanUseGroup == nil {
+		return nil
+	}
+	allowed := make(map[int64]bool, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.Group == nil {
+			continue
+		}
+		groupID := candidate.Group.ID
+		if _, checked := allowed[groupID]; !checked {
+			allowed[groupID] = req.CanUseGroup(ctx, candidate.Group)
+		}
+	}
+	return allowed
 }
 
 func (b *ComboPlanBuilder) buildCandidates(ctx context.Context, combo *ComboModel, now time.Time) (map[ComboTargetKey]ComboTargetCandidate, error) {

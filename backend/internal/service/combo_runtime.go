@@ -198,6 +198,7 @@ func (s *ComboService) RecordComboAttempt(ctx context.Context, combo *ComboModel
 	background, cancel := context.WithTimeout(context.WithoutCancel(ctx), comboAttemptWriteTime)
 	defer cancel()
 	_ = s.repo.InsertAttemptEvent(background, event)
+	s.pruneAttemptEvents(background)
 }
 
 type comboAttemptTrackerKey struct{}

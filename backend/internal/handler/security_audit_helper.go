@@ -69,6 +69,30 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 	if c == nil || c.Request == nil {
 		return nil
 	}
+	billingKey := service.ComboBillingKey(apiKey)
+	if billingKey == apiKey {
+		return runSecurityAuditForKey(c, reqLog, coordinator, legacy, apiKey, subject, protocol, model, body, stage)
+	}
+	if c.GetBool(securityAuditCompletedContextKey) {
+		return nil
+	}
+	decision := runSecurityAuditForKey(c, reqLog, coordinator, legacy, apiKey, subject, protocol, model, body, stage)
+	if (decision == nil || decision.AllowNextStage) && !sameAPIKeyGroup(billingKey, apiKey) {
+		c.Set(securityAuditCompletedContextKey, false)
+		decision = runSecurityAuditForKey(c, reqLog, coordinator, legacy, billingKey, subject, protocol, model, body, stage)
+	}
+	markComboRequestBlocked(c, decision)
+	return decision
+}
+
+func sameAPIKeyGroup(a, b *service.APIKey) bool {
+	return a.GroupID != nil && b.GroupID != nil && *a.GroupID == *b.GroupID
+}
+
+func runSecurityAuditForKey(c *gin.Context, reqLog *zap.Logger, coordinator *securityaudit.Coordinator, legacy *service.ContentModerationService, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol, model string, body []byte, stage string) *securityaudit.Decision {
+	if c == nil || c.Request == nil {
+		return nil
+	}
 	cacheCompletion := cachesSecurityAuditCompletion(stage)
 	if cacheCompletion {
 		if completed, exists := c.Get(securityAuditCompletedContextKey); exists && completed == true {

@@ -96,7 +96,7 @@
           <p v-if="visibleErrors.targets" class="mt-2 text-xs text-red-600 dark:text-red-400">
             {{ t(`admin.combos.validation.${visibleErrors.targets}`) }}
           </p>
-          <ComboTargetList v-if="form.targets.length" v-model="form.targets" class="mt-3" :groups="groups" :preview-rows="preview?.rows ?? []" />
+          <ComboTargetList v-if="form.targets.length" v-model="form.targets" class="mt-3" :groups="groups" :preview-rows="preview?.rows ?? []" :metrics="metrics" />
           <p
             v-else
             class="mt-3 rounded-xl border border-dashed border-gray-300 p-6 text-center text-sm text-gray-500 dark:border-dark-600 dark:text-gray-400"
@@ -222,7 +222,7 @@ import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import combosAPI from '@/api/admin/combos'
-import type { ComboModel, ComboPreview, ComboStatus } from '@/api/admin/combos'
+import type { ComboModel, ComboPreview, ComboStatus, ComboTargetMetrics } from '@/api/admin/combos'
 import groupsAPI from '@/api/admin/groups'
 import type { AdminGroup } from '@/types'
 import { extractApiErrorCode, extractI18nErrorMessage } from '@/utils/apiError'
@@ -277,6 +277,7 @@ const modelsError = ref('')
 
 const previewOptions = ref<ComboPreviewOptions>({ endpoint: 'messages', media: 'text', requestedEffort: '' })
 const preview = ref<ComboPreview | null>(null)
+const metrics = ref<ComboTargetMetrics[]>([])
 const previewLoading = ref(false)
 const previewError = ref('')
 let previewTimer: ReturnType<typeof setTimeout> | undefined
@@ -289,9 +290,7 @@ const visibleErrors = computed(() => (submitted.value ? errors.value : {}))
 const dirty = computed(() => JSON.stringify(form.value) !== savedForm.value)
 
 const targetGroupOptions = computed(() =>
-  props.groups
-    .filter((group) => group.platform !== 'composite')
-    .map((group) => ({ value: group.id, label: `${group.name} · ${group.platform}` }))
+  props.groups.map((group) => ({ value: group.id, label: `${group.name} · ${group.platform}` }))
 )
 const modelOptions = computed(() => {
   const options = models.value.map((model) => ({ value: model, label: model }))
@@ -336,6 +335,7 @@ async function load() {
   const request = ++loadRequest
   loadError.value = ''
   preview.value = null
+  metrics.value = []
   previewError.value = ''
   pickedGroupId.value = null
   keyEdited.value = props.comboId !== null
@@ -346,13 +346,26 @@ async function load() {
   loading.value = true
   try {
     const combo = await combosAPI.get(props.comboId)
-    if (request === loadRequest) applyForm(comboFormFrom(combo), combo.revision)
+    if (request === loadRequest) {
+      applyForm(comboFormFrom(combo), combo.revision)
+      void loadMetrics(props.comboId)
+    }
   } catch (error) {
     if (request === loadRequest) {
       loadError.value = extractI18nErrorMessage(error, t, 'admin.combos.errors', t('admin.combos.loadFailed'))
     }
   } finally {
     if (request === loadRequest) loading.value = false
+  }
+}
+
+async function loadMetrics(comboId: number) {
+  const request = loadRequest
+  try {
+    const report = await combosAPI.diagnostics(comboId, '24h')
+    if (request === loadRequest) metrics.value = report.targets
+  } catch {
+    metrics.value = []
   }
 }
 
