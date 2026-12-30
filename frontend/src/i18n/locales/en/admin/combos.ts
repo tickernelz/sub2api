@@ -100,6 +100,8 @@ export default {
       accessGroups: 'Key groups with access',
       activate: 'Active',
       saving: 'Saving…',
+      routeSummary: 'Preview: goes to {model}',
+      routeSummaryNone: 'Preview: no model can take this request',
       conflict: 'Someone else changed this combo while you were editing. Your draft is still here.',
       conflictReload: 'Load the latest version',
       conflictKeep: 'Keep my draft and save over it',

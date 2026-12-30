@@ -100,6 +100,8 @@ export default {
       accessGroups: '可访问的密钥分组',
       activate: '启用',
       saving: '保存中…',
+      routeSummary: '预览：发送至 {model}',
+      routeSummaryNone: '预览：没有模型能处理此请求',
       conflict: '编辑期间其他人修改了此组合，您的草稿仍然保留。',
       conflictReload: '加载最新版本',
       conflictKeep: '保留草稿并覆盖',

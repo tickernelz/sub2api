@@ -176,12 +176,16 @@
         :preview="preview"
         :groups="groups"
         :loading="previewLoading"
+        :has-targets="form.targets.length > 0"
         :error="previewError"
       />
     </form>
 
     <template #footer>
       <div class="flex w-full flex-wrap items-center justify-between gap-3">
+        <p v-if="preview" class="w-full text-xs lg:hidden" :class="selectedRow ? 'text-gray-600 dark:text-gray-300' : 'text-red-600 dark:text-red-400'">
+          {{ selectedRow ? t('admin.combos.editor.routeSummary', { model: selectedRow.model_id }) : t('admin.combos.editor.routeSummaryNone') }}
+        </p>
         <label v-if="!loading && !loadError" class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
           <Toggle
             :model-value="form.status === 'active'"
@@ -304,6 +308,8 @@ const effortOptions = computed(() => [
   ...COMBO_EFFORTS.map((value) => ({ value, label: value }))
 ])
 
+const selectedRow = computed(() => preview.value?.rows.find((row) => row.state === 'selected'))
+
 const pickedTarget = computed(() =>
   pickedGroupId.value && pickedModel.value?.trim()
     ? { group_id: pickedGroupId.value, model_id: pickedModel.value.trim() }
@@ -329,6 +335,7 @@ function applyForm(next: ComboForm, nextRevision?: number) {
   submitted.value = false
   saveError.value = ''
   conflict.value = false
+  void refreshPreview()
 }
 
 async function load() {

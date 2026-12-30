@@ -12,7 +12,10 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 )
 
-const comboAliasIndexTTL = 5 * time.Second
+const (
+	comboAliasIndexTTL     = 5 * time.Second
+	comboAliasIndexTimeout = 2 * time.Second
+)
 
 type ComboAliasInfo struct {
 	ComboKey    string
@@ -21,32 +24,47 @@ type ComboAliasInfo struct {
 }
 
 type comboAliasIndex struct {
-	mu       sync.Mutex
-	keys     map[string]struct{}
-	loadedAt time.Time
+	mu             sync.Mutex
+	keys           map[string]struct{}
+	loadedAt       time.Time
+	generation     uint64
+	keysGeneration uint64
+	refreshing     bool
 }
 
 func (i *comboAliasIndex) invalidate() {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.loadedAt = time.Time{}
+	i.generation++
 }
 
 func (i *comboAliasIndex) load(ctx context.Context, repo ComboRepository, now time.Time) map[string]struct{} {
 	i.mu.Lock()
-	defer i.mu.Unlock()
-	if !i.loadedAt.IsZero() && now.Sub(i.loadedAt) < comboAliasIndexTTL {
+	current := i.keys != nil && i.keysGeneration == i.generation
+	if current && (i.refreshing || now.Sub(i.loadedAt) < comboAliasIndexTTL) {
+		defer i.mu.Unlock()
 		return i.keys
 	}
-	aliases, err := repo.ListReservedAliases(ctx)
+	generation := i.generation
+	i.refreshing = true
+	i.mu.Unlock()
+
+	query, cancel := context.WithTimeout(context.WithoutCancel(ctx), comboAliasIndexTimeout)
+	defer cancel()
+	aliases, err := repo.ListReservedAliases(query)
+
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.refreshing = false
 	if err != nil {
+		i.loadedAt = now
 		return i.keys
 	}
 	keys := make(map[string]struct{}, len(aliases))
 	for _, alias := range aliases {
 		keys[strings.ToLower(strings.TrimSpace(alias))] = struct{}{}
 	}
-	i.keys, i.loadedAt = keys, now
+	i.keys, i.keysGeneration, i.loadedAt = keys, generation, now
 	return keys
 }
 

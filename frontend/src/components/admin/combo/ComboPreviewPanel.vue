@@ -41,7 +41,7 @@
 
     <div class="mt-4" aria-live="polite">
       <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-      <p v-else-if="!preview" class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.combos.preview.empty') }}</p>
+      <p v-else-if="!preview" class="text-sm text-gray-500 dark:text-gray-400">{{ hasTargets ? t('admin.combos.preview.loading') : t('admin.combos.preview.empty') }}</p>
       <template v-else>
         <p
           class="rounded-lg px-3 py-2 text-sm"
@@ -99,6 +99,7 @@ const props = defineProps<{
   preview: ComboPreview | null
   groups: AdminGroup[]
   loading: boolean
+  hasTargets: boolean
   error: string
 }>()
 

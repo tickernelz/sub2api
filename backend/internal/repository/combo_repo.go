@@ -182,16 +182,16 @@ SELECT group_id FROM combo_access_groups WHERE combo_id = $1 ORDER BY group_id`,
 	for groupRows.Next() {
 		var groupID int64
 		if err := groupRows.Scan(&groupID); err != nil {
-			groupRows.Close()
+			_ = groupRows.Close()
 			return nil, err
 		}
 		combo.AccessGroupIDs = append(combo.AccessGroupIDs, groupID)
 	}
 	if err := groupRows.Err(); err != nil {
-		groupRows.Close()
+		_ = groupRows.Close()
 		return nil, err
 	}
-	groupRows.Close()
+	_ = groupRows.Close()
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

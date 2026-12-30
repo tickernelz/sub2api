@@ -109,6 +109,16 @@ describe('ComboEditorDialog', () => {
     expect(api.update.mock.calls[1][1]).toMatchObject({ revision: 4, display_name: 'My draft' })
   })
 
+  it('loads the route preview again when the same combo is reopened', async () => {
+    const wrapper = mountEditor()
+    await flushPromises()
+    await wrapper.setProps({ show: false })
+    api.preview.mockClear()
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(api.preview).toHaveBeenCalledTimes(1)
+  })
+
   it('blocks saving an invalid model ID', async () => {
     const wrapper = mountEditor()
     await flushPromises()
