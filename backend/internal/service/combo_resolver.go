@@ -16,6 +16,7 @@ const (
 	ComboSkipReasonGroupNotAllowed   = "group_not_allowed"
 	ComboSkipReasonModelNotAllowed   = "model_not_allowed"
 	ComboSkipReasonEndpoint          = "endpoint_not_supported"
+	ComboSkipReasonMessagesDispatch  = "messages_dispatch_disabled"
 	ComboSkipReasonNoReadyAccounts   = "no_ready_accounts"
 	ComboSkipReasonVisionUnsupported = "vision_unsupported"
 	ComboSkipReasonVideoUnsupported  = "video_unsupported"
@@ -236,7 +237,11 @@ func ResolveComboPlan(
 			continue
 		}
 		if !candidate.supportsEndpoint(req.Endpoint) {
-			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonEndpoint})
+			reason := ComboSkipReasonEndpoint
+			if comboMessagesDispatchDisabled(candidate.Group, req.Endpoint) {
+				reason = ComboSkipReasonMessagesDispatch
+			}
+			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: reason})
 			continue
 		}
 		if req.HasVideo && !slices.Contains(candidate.VideoEndpoints, req.Endpoint) {

@@ -140,6 +140,7 @@ export default {
       group_not_allowed: 'the key group has no access',
       model_not_allowed: 'the group does not allow this model',
       endpoint_not_supported: 'this API type is not supported',
+      messages_dispatch_disabled: 'the group does not allow /v1/messages; turn on "Allow /v1/messages dispatch" in the group settings',
       no_ready_accounts: 'no account is ready',
       vision_unsupported: 'cannot read images',
       video_unsupported: 'cannot read video',

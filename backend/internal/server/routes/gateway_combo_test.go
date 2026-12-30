@@ -534,6 +534,7 @@ func TestComboForwardsVideoIntactOrSkipsTheModel(t *testing.T) {
 			t.Run(test.name+" "+request.path, func(t *testing.T) {
 				gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusBadRequest, "refused" })
 				gateway.groups.groups[comboTestGroupA].Platform = test.platform
+				gateway.groups.groups[comboTestGroupA].AllowMessagesDispatch = true
 				account := &gateway.accounts.accounts[0]
 				account.Platform, account.Extra = test.platform, test.extra
 				for key, value := range test.credentials {
@@ -560,6 +561,41 @@ func TestComboForwardsVideoIntactOrSkipsTheModel(t *testing.T) {
 				for _, call := range calls {
 					require.Contains(t, call.body, videoURL)
 				}
+			})
+		}
+	}
+}
+
+func TestComboSkipsAGroupThatRefusesTheMessagesAPI(t *testing.T) {
+	for _, test := range []struct {
+		platform string
+		allowed  bool
+		skipped  bool
+	}{
+		{service.PlatformOpenAI, false, true},
+		{service.PlatformOpenAI, true, false},
+		{service.PlatformGrok, false, false},
+		{service.PlatformDeepseek, false, false},
+		{service.PlatformMeta, false, false},
+		{service.PlatformAnthropic, false, false},
+	} {
+		for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions", "/v1/responses"} {
+			t.Run(fmt.Sprintf("%s allowed=%t %s", test.platform, test.allowed, path), func(t *testing.T) {
+				gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusBadRequest, "refused" })
+				gateway.groups.groups[comboTestGroupA].Platform = test.platform
+				gateway.groups.groups[comboTestGroupA].AllowMessagesDispatch = test.allowed
+				gateway.accounts.accounts[0].Platform = test.platform
+				gateway.repo.edit(func(combo *service.ComboModel) { combo.Targets = combo.Targets[:1] })
+				response := gateway.post(path, `{"model":"`+comboTestAlias+`","max_tokens":64,"input":"hi","messages":[{"role":"user","content":"hi"}]}`)
+
+				if test.skipped && strings.HasPrefix(path, "/v1/messages") {
+					require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+					require.Contains(t, response.Body.String(), "supports this API")
+					require.Empty(t, gateway.repo.events)
+					return
+				}
+				require.NotEmpty(t, gateway.repo.events)
+				require.NotContains(t, response.Body.String(), "does not allow /v1/messages dispatch")
 			})
 		}
 	}
