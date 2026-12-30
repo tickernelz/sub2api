@@ -27,6 +27,8 @@ const (
 
 	comboKeyMaxLen    = 100
 	comboTargetsLimit = 50
+
+	comboRegistryModelMaxLen = 200
 )
 
 var (
@@ -49,15 +51,19 @@ var comboEffortLadder = []string{
 }
 
 type ComboTarget struct {
-	ID         int64     `json:"id"`
-	ComboID    int64     `json:"combo_id"`
-	Position   int       `json:"position"`
-	GroupID    int64     `json:"group_id"`
-	ModelID    string    `json:"model_id"`
-	VisionMode string    `json:"vision_mode"`
-	VideoMode  string    `json:"video_mode"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID         int64  `json:"id"`
+	ComboID    int64  `json:"combo_id"`
+	Position   int    `json:"position"`
+	GroupID    int64  `json:"group_id"`
+	ModelID    string `json:"model_id"`
+	VisionMode string `json:"vision_mode"`
+	VideoMode  string `json:"video_mode"`
+	// RegistryModel is the registry model picked by hand; empty matches automatically.
+	RegistryModel string `json:"registry_model"`
+	// EffortLevels lists the levels set by hand; nil detects them.
+	EffortLevels []string  `json:"effort_levels"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type ComboModel struct {
@@ -203,6 +209,18 @@ func ValidateComboModel(combo *ComboModel) error {
 				return fmt.Errorf("%w: target %d has an unknown capability mode %q", ErrComboInvalid, i+1, *mode)
 			}
 			*mode = normalized
+		}
+		target.RegistryModel = strings.TrimSpace(target.RegistryModel)
+		if len(target.RegistryModel) > comboRegistryModelMaxLen {
+			return fmt.Errorf("%w: target %d has a registry model longer than %d characters", ErrComboInvalid, i+1, comboRegistryModelMaxLen)
+		}
+		if target.EffortLevels != nil {
+			for _, level := range target.EffortLevels {
+				if NormalizeComboEffort(level) == "" {
+					return fmt.Errorf("%w: target %d has an unknown effort level %q", ErrComboInvalid, i+1, level)
+				}
+			}
+			target.EffortLevels = orderedEffortLevels(target.EffortLevels)
 		}
 		if strings.EqualFold(target.ModelID, combo.ComboKey) {
 			return fmt.Errorf("%w: target %d references the combo alias itself", ErrComboInvalid, i+1)

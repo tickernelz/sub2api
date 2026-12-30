@@ -2,7 +2,6 @@ package service
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +32,7 @@ func TestComboVisionFollowsTheMappedModelAndManualMode(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			account := comboCapabilityAccount(test.platform, alias, "vendor-vision")
 			target := ComboTarget{GroupID: 5, ModelID: test.model, VisionMode: test.mode}
-			candidate := buildComboTargetCandidate(target, &Group{ID: 5, Platform: test.platform}, []Account{account}, time.Now())
+			candidate := buildComboTargetCandidate(nil, target, &Group{ID: 5, Platform: test.platform}, []Account{account})
 			require.Equal(t, 1, candidate.ReadyAccounts)
 			require.Equal(t, test.want, candidate.SupportsVision)
 		})
@@ -50,11 +49,11 @@ func TestComboVideoNeedsEveryReadyAccountToForwardIt(t *testing.T) {
 	group := &Group{ID: 5, Platform: PlatformOpenAI}
 
 	require.Equal(t, []string{CompositeRouteEndpointChatCompletions},
-		buildComboTargetCandidate(target, group, []Account{forwards}, time.Now()).VideoEndpoints)
-	require.Empty(t, buildComboTargetCandidate(target, group, []Account{forwards, converts}, time.Now()).VideoEndpoints)
+		buildComboTargetCandidate(nil, target, group, []Account{forwards}).VideoEndpoints)
+	require.Empty(t, buildComboTargetCandidate(nil, target, group, []Account{forwards, converts}).VideoEndpoints)
 
 	target.VideoMode = ComboCapabilityAuto
-	automatic := buildComboTargetCandidate(target, group, []Account{forwards}, time.Now())
+	automatic := buildComboTargetCandidate(nil, target, group, []Account{forwards})
 	require.Empty(t, automatic.VideoEndpoints)
 	require.Equal(t, []string{CompositeRouteEndpointChatCompletions}, automatic.VideoPaths)
 }

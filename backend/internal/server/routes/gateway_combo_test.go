@@ -257,10 +257,12 @@ func newComboTestGateway(t *testing.T, script func(call comboTestCall, nth int) 
 		nil, nil, nil, nil, nil, nil, nil,
 	)
 	openAIHandler := handler.NewOpenAIGatewayHandler(openAI, concurrency, billingCache, &service.APIKeyService{}, nil, nil, nil, nil, cfg)
+	combos := service.NewComboService(repo, groups, accounts, nil)
+	combos.SetModelRegistry(testModelRegistry)
 	handlers := &handler.Handlers{
 		Gateway: handler.ProvideGatewayHandler(
 			generic, openAI, nil, nil, nil, concurrency, billingCache, nil, &service.APIKeyService{}, nil, nil, nil, nil,
-			cfg, nil, nil, nil, openAIHandler, service.NewComboService(repo, groups, accounts, nil),
+			cfg, nil, nil, nil, openAIHandler, combos,
 		),
 		OpenAIGateway: openAIHandler,
 		AsyncImage:    handler.NewAsyncImageHandler(nil, nil),
@@ -597,6 +599,57 @@ func TestComboSkipsAGroupThatRefusesTheMessagesAPI(t *testing.T) {
 				require.NotEmpty(t, gateway.repo.events)
 				require.NotContains(t, response.Body.String(), "does not allow /v1/messages dispatch")
 			})
+		}
+	}
+}
+
+func TestComboSendsRegistryEffortToEveryUpstreamAPI(t *testing.T) {
+	requests := []struct{ path, body string }{
+		{"/v1/messages", `{"model":"` + comboTestAlias + `","max_tokens":64,"output_config":{"effort":"%s"},"messages":[{"role":"user","content":"hi"}]}`},
+		{"/v1/chat/completions", `{"model":"` + comboTestAlias + `","reasoning_effort":"%s","messages":[{"role":"user","content":"hi"}]}`},
+		{"/v1/responses", `{"model":"` + comboTestAlias + `","reasoning":{"effort":"%s"},"input":"hi"}`},
+	}
+	for _, account := range []struct {
+		platform, model, protocol string
+		extra                     map[string]any
+	}{
+		{platform: service.PlatformOpenAI, model: "glm-5.4", extra: map[string]any{"openai_responses_mode": "force_chat_completions"}},
+		{platform: service.PlatformOpenAI, model: "glm/glm-5.4", extra: map[string]any{"openai_responses_mode": "force_chat_completions"}},
+		{platform: service.PlatformExperiential, model: "glm-5.4", protocol: "adaptive", extra: map[string]any{"openai_responses_mode": "force_responses"}},
+		{platform: service.PlatformZhipu, model: "glm-5.4", protocol: "adaptive"},
+		{platform: service.PlatformZhipu, model: "glm-5.4", protocol: "chat_completions"},
+		{platform: service.PlatformZhipu, model: "glm-5.4", protocol: "anthropic"},
+	} {
+		for _, request := range requests {
+			for asked, want := range map[string]string{"": "", "low": "low", "medium": "low", "high": "high", "xhigh": "high", "max": "max"} {
+				t.Run(fmt.Sprintf("%s %s %s %s %s", account.platform, account.model, account.protocol, request.path, asked), func(t *testing.T) {
+					gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusBadRequest, "refused" })
+					group := gateway.groups.groups[comboTestGroupA]
+					group.Platform, group.AllowMessagesDispatch = account.platform, true
+					target := &gateway.accounts.accounts[0]
+					target.Platform, target.Extra = account.platform, account.extra
+					target.Credentials["model_mapping"] = map[string]any{"house-alias": account.model}
+					if account.protocol != "" {
+						target.Credentials["api_protocol"] = account.protocol
+					}
+					gateway.repo.edit(func(combo *service.ComboModel) {
+						combo.Targets = combo.Targets[:1]
+						combo.Targets[0].ModelID = "house-alias"
+					})
+					response := gateway.post(request.path, fmt.Sprintf(request.body, asked))
+
+					calls := gateway.upstream.snapshot()
+					require.NotEmpty(t, calls, response.Body.String())
+					sent := gjson.GetMany(calls[0].body, "output_config.effort", "reasoning_effort", "reasoning.effort")
+					effort := sent[0].String() + sent[1].String() + sent[2].String()
+					if asked == "" {
+						require.Contains(t, []string{"", "high"}, effort, calls[0].body)
+					} else {
+						require.Equal(t, want, effort, calls[0].body)
+					}
+					require.Equal(t, account.model, calls[0].model)
+				})
+			}
 		}
 	}
 }

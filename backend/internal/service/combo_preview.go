@@ -19,10 +19,14 @@ type ComboPreviewRow struct {
 	ReadyAccounts     int        `json:"ready_accounts"`
 	TotalAccounts     int        `json:"total_accounts"`
 	SupportsVision    bool       `json:"supports_vision"`
+	VisionKnown       bool       `json:"vision_known"`
 	SupportsVideoRead bool       `json:"supports_video_read"`
 	VideoEndpoints    []string   `json:"video_endpoints"`
 	VideoPaths        []string   `json:"video_paths"`
 	EffortLevels      []string   `json:"effort_levels"`
+	EffortKnown       bool       `json:"effort_known"`
+	RegistryModels    []string   `json:"registry_models"`
+	UnmatchedModels   []string   `json:"unmatched_models"`
 	TargetEffort      string     `json:"target_effort"`
 	EffectiveEffort   string     `json:"effective_effort"`
 	EffortOmitted     bool       `json:"effort_omitted"`
@@ -68,10 +72,14 @@ func buildComboPreview(combo *ComboModel, req ComboRequest, candidates map[Combo
 			ReadyAccounts:     candidate.ReadyAccounts,
 			TotalAccounts:     candidate.TotalAccounts,
 			SupportsVision:    candidate.SupportsVision,
+			VisionKnown:       candidate.VisionKnown,
 			SupportsVideoRead: len(candidate.VideoEndpoints) > 0,
 			VideoEndpoints:    append([]string{}, candidate.VideoEndpoints...),
 			VideoPaths:        append([]string{}, candidate.VideoPaths...),
 			EffortLevels:      append([]string{}, candidate.effortLevelsFor(req.Endpoint)...),
+			EffortKnown:       candidate.EffortKnown,
+			RegistryModels:    append([]string{}, candidate.RegistryModels...),
+			UnmatchedModels:   append([]string{}, candidate.UnmatchedModels...),
 		}
 		if !candidate.RestingUntil.IsZero() {
 			until := candidate.RestingUntil

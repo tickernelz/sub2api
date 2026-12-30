@@ -78,7 +78,7 @@ func (b *ComboPlanBuilder) Rebuild(ctx context.Context, req ComboPlanRequest) (C
 	plan.Combo = combo
 	plan.Revision = snapshot.Revision
 
-	candidates, err := b.buildCandidates(ctx, combo, now)
+	candidates, err := b.buildCandidates(ctx, combo)
 	if err != nil {
 		return plan, err
 	}
@@ -125,9 +125,8 @@ func comboAllowedGroups(ctx context.Context, candidates map[ComboTargetKey]Combo
 	return allowed
 }
 
-func (b *ComboPlanBuilder) buildCandidates(ctx context.Context, combo *ComboModel, now time.Time) (map[ComboTargetKey]ComboTargetCandidate, error) {
-	resolver := NewComboPlanResolver(b.service.groupRepo, b.service.accountRepo, b.service.routeRepo)
-	candidates, err := resolver.BuildCandidateMap(ctx, combo, now)
+func (b *ComboPlanBuilder) buildCandidates(ctx context.Context, combo *ComboModel) (map[ComboTargetKey]ComboTargetCandidate, error) {
+	candidates, err := b.service.planResolver().BuildCandidateMap(ctx, combo)
 	if err != nil {
 		return nil, err
 	}

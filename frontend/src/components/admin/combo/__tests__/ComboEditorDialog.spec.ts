@@ -13,7 +13,8 @@ const api = vi.hoisted(() => ({
   update: vi.fn(),
   preview: vi.fn(),
   diagnostics: vi.fn(),
-  groupModels: vi.fn()
+  groupModels: vi.fn(),
+  searchRegistry: vi.fn()
 }))
 
 vi.mock('@/api/admin/combos', () => ({ default: api }))
@@ -44,8 +45,8 @@ const savedCombo: ComboModel = {
   scope_all_groups: true,
   access_group_ids: null,
   targets: [
-    { id: 1, combo_id: 7, position: 1, group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto' },
-    { id: 2, combo_id: 7, position: 2, group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto' }
+    { id: 1, combo_id: 7, position: 1, group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null },
+    { id: 2, combo_id: 7, position: 2, group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null }
   ],
   updated_at: ''
 }
@@ -88,8 +89,8 @@ describe('ComboEditorDialog', () => {
     expect(id).toBe(7)
     expect(payload.revision).toBe(3)
     expect(payload.targets).toEqual([
-      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto' },
-      { group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto' }
+      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null },
+      { group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null }
     ])
     expect(wrapper.emitted('saved')).toHaveLength(1)
   })
@@ -203,7 +204,7 @@ describe('ComboTargetList', () => {
   it('saves a manual image choice and offers video only where it can arrive', async () => {
     const row = {
       state: 'skipped', ready_accounts: 1, total_accounts: 1, supports_vision: false, supports_video_read: false,
-      video_endpoints: [], effort_levels: []
+      video_endpoints: [], effort_levels: [], effort_known: true, vision_known: true, registry_models: [], unmatched_models: []
     }
     api.preview.mockResolvedValue({
       endpoint: 'messages', rejected: false, media: [],
@@ -222,9 +223,47 @@ describe('ComboTargetList', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(api.update.mock.calls[0][1].targets).toEqual([
-      { group_id: 1, model_id: 'model-a', vision_mode: 'yes', video_mode: 'auto' },
-      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'no' }
+      { group_id: 1, model_id: 'model-a', vision_mode: 'yes', video_mode: 'auto', registry_model: '', effort_levels: null },
+      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'no', registry_model: '', effort_levels: null }
     ])
+  })
+
+  it('matches an unknown model with the registry and accepts custom effort levels', async () => {
+    api.preview.mockResolvedValue({
+      endpoint: 'messages', rejected: false, media: [],
+      rows: [
+        {
+          state: 'selected', group_id: 1, model_id: 'model-a', ready_accounts: 1, total_accounts: 1, supports_vision: false, vision_known: false,
+          supports_video_read: false, video_endpoints: [], video_paths: [], effort_levels: [], effort_known: false,
+          registry_models: [], unmatched_models: ['glm/glm-5.4-custom']
+        }
+      ]
+    })
+    api.searchRegistry.mockImplementation(async (query: string) => ({
+      updated_at: '2026-12-30T00:00:00Z',
+      models: query === 'glm 5.4' ? [{ id: 'zhipuai/glm-5.4', name: 'GLM-5.4', effort_known: true, effort_levels: ['low', 'high', 'max'], image: true, video: true }] : []
+    }))
+    api.update.mockResolvedValue(savedCombo)
+    const wrapper = mountEditor({ Select: false })
+    await flushPromises()
+    expect(wrapper.get('[data-test="combo-effort-chip-0"]').text()).toBe('admin.combos.editor.effortUnknown')
+
+    const details = wrapper.get('[data-test="combo-details-0"]')
+    ;(details.element as HTMLDetailsElement).open = true
+    await details.trigger('toggle')
+    await flushPromises()
+    await wrapper.get('#combo-registry-0').trigger('click')
+    await flushPromises()
+    const match = [...document.querySelectorAll<HTMLElement>('.select-option')].find((option) => option.textContent?.includes('zhipuai/glm-5.4'))!
+    expect(match.textContent).toContain('low, high, max')
+    match.click()
+    await flushPromises()
+    await wrapper.get('[data-test="combo-effort-custom-0"]').setValue(true)
+    await wrapper.get('[data-test="combo-effort-max-0"]').setValue(true)
+    await wrapper.get('[data-test="combo-effort-low-0"]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.update.mock.calls[0][1].targets[0]).toMatchObject({ registry_model: 'zhipuai/glm-5.4', effort_levels: ['low', 'max'] })
   })
 
   it('keeps keyboard focus on the moved row and announces its position', async () => {
@@ -250,7 +289,7 @@ describe('comboForm', () => {
   })
 
   it('rejects a model ID that points at its own target', () => {
-    const form = { ...emptyComboForm(), comboKey: 'model-a', targets: [{ group_id: 1, model_id: 'Model-A', vision_mode: 'auto' as const, video_mode: 'auto' as const }] }
+    const form = { ...emptyComboForm(), comboKey: 'model-a', targets: [{ group_id: 1, model_id: 'Model-A', vision_mode: 'auto' as const, video_mode: 'auto' as const, registry_model: '', effort_levels: null }] }
     expect(validateComboForm(form)).toEqual({ comboKey: 'keySelfReference' })
   })
 

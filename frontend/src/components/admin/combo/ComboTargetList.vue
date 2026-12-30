@@ -49,17 +49,13 @@
                 {{ t('admin.combos.editor.accountsReady', { ready: rowOf(target)!.ready_accounts, total: rowOf(target)!.total_accounts }) }}
               </span>
               <span class="combo-chip combo-chip-neutral">
-                {{ t('admin.combos.editor.visionLabel') }}: {{ capabilityLabel(rowOf(target)!, target.vision_mode, rowOf(target)!.supports_vision) }}
+                {{ t('admin.combos.editor.visionLabel') }}: {{ capabilityLabel(rowOf(target)!, target, target.vision_mode, rowOf(target)!.supports_vision, rowOf(target)!.vision_known) }}
               </span>
               <span v-if="showsVideo(target)" class="combo-chip combo-chip-neutral">
-                {{ t('admin.combos.editor.videoLabel') }}: {{ capabilityLabel(rowOf(target)!, target.video_mode, rowOf(target)!.supports_video_read) }}
+                {{ t('admin.combos.editor.videoLabel') }}: {{ capabilityLabel(rowOf(target)!, target, target.video_mode, rowOf(target)!.supports_video_read) }}
               </span>
-              <span class="combo-chip combo-chip-neutral">
-                {{
-                  rowOf(target)!.effort_levels.length > 0
-                    ? t('admin.combos.editor.effortUpTo', { level: rowOf(target)!.effort_levels[rowOf(target)!.effort_levels.length - 1] })
-                    : t('admin.combos.editor.effortNone')
-                }}
+              <span class="combo-chip" :class="rowOf(target)!.effort_known ? 'combo-chip-neutral' : 'combo-chip-warning'" :data-test="`combo-effort-chip-${index}`">
+                {{ effortLabel(rowOf(target)!, target) }}
               </span>
             </div>
             <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-600 dark:text-gray-300">
@@ -89,6 +85,7 @@
               </label>
             </div>
             <p v-if="videoHint(target)" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ videoHint(target) }}</p>
+            <ComboModelDetails v-if="rowOf(target)" :target="target" :row="rowOf(target)!" :index="index" @change="update(index, $event)" />
           </div>
           <div class="flex flex-shrink-0 items-center">
             <button
@@ -133,6 +130,7 @@ import { useI18n } from 'vue-i18n'
 import { VueDraggable } from 'vue-draggable-plus'
 import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import ComboModelDetails from './ComboModelDetails.vue'
 import type { AdminGroup } from '@/types'
 import type { ComboCapabilityMode, ComboPreviewRow, ComboTargetInput, ComboTargetMetrics } from '@/api/admin/combos'
 import { comboTargetKey, formatComboDuration, formatComboRate, moveComboTarget } from './comboForm'
@@ -182,11 +180,21 @@ function errorCount(metrics: ComboTargetMetrics) {
   return metrics.attempts - metrics.successes - metrics.canceled
 }
 
-function capabilityLabel(row: ComboPreviewRow, mode: ComboCapabilityMode, supported: boolean) {
-  if (mode === 'auto' && row.ready_accounts === 0) return t('admin.combos.capability.unknown')
-  return t(`admin.combos.capability.${mode === 'auto' ? 'automatic' : 'manual'}`, {
+function capabilityLabel(row: ComboPreviewRow, target: ComboTargetInput, mode: ComboCapabilityMode, supported: boolean, known = true) {
+  if (mode === 'auto' && (row.ready_accounts === 0 || !known)) return t('admin.combos.capability.unknown')
+  const source = mode !== 'auto' ? 'manual' : target.registry_model ? 'matched' : 'automatic'
+  return t(`admin.combos.capability.${source}`, {
     value: supported ? t('admin.combos.capability.yes') : t('admin.combos.capability.no')
   })
+}
+
+function effortLabel(row: ComboPreviewRow, target: ComboTargetInput) {
+  if (!row.effort_known) return t('admin.combos.editor.effortUnknown')
+  const source = target.effort_levels ? 'manual' : target.registry_model ? 'matched' : 'automatic'
+  const value = row.effort_levels.length
+    ? t('admin.combos.editor.effortLevels', { levels: row.effort_levels.join(', ') })
+    : t('admin.combos.editor.effortNone')
+  return t(`admin.combos.capability.${source}`, { value })
 }
 
 function showsVideo(target: ComboTargetInput) {
@@ -205,9 +213,12 @@ function videoHint(target: ComboTargetInput) {
   })
 }
 
+function update(index: number, change: Partial<ComboTargetInput>) {
+  emit('update:modelValue', props.modelValue.map((target, position) => (position === index ? { ...target, ...change } : target)))
+}
+
 function setMode(index: number, field: 'vision_mode' | 'video_mode', event: Event) {
-  const mode = (event.target as HTMLSelectElement).value as ComboCapabilityMode
-  emit('update:modelValue', props.modelValue.map((target, position) => (position === index ? { ...target, [field]: mode } : target)))
+  update(index, { [field]: (event.target as HTMLSelectElement).value as ComboCapabilityMode })
 }
 
 function readyClass(row: ComboPreviewRow) {
@@ -255,6 +266,9 @@ function remove(index: number) {
 }
 .combo-chip-neutral {
   @apply bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-gray-300;
+}
+.combo-chip-warning {
+  @apply bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300;
 }
 .combo-row-button {
   @apply inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-30 dark:text-gray-400 dark:hover:bg-dark-700;

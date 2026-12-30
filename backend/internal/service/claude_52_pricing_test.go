@@ -69,6 +69,8 @@ func TestClaude52RequestValidationAndCatalog(t *testing.T) {
 		}
 		descriptor := newConfiguredCodexModelDescriptor(model)
 		require.Equal(t, int64(1_000_000), descriptor.ContextWindow)
-		require.Equal(t, "high", *descriptor.DefaultReasoningLevel)
+		if model == "claude-fable-5-2" {
+			require.Equal(t, "high", *descriptor.DefaultReasoningLevel)
+		}
 	}
 }

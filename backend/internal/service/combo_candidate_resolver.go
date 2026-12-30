@@ -3,29 +3,32 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
-	"time"
 )
 
 type ComboPlanResolver struct {
 	groupRepo   GroupRepository
 	accountRepo AccountRepository
 	routeRepo   CompositeModelRouteRepository
+	registry    *ModelRegistry
 }
 
 func NewComboPlanResolver(
 	groupRepo GroupRepository,
 	accountRepo AccountRepository,
 	routeRepo CompositeModelRouteRepository,
+	registry *ModelRegistry,
 ) *ComboPlanResolver {
 	return &ComboPlanResolver{
 		groupRepo:   groupRepo,
 		accountRepo: accountRepo,
 		routeRepo:   routeRepo,
+		registry:    registry,
 	}
 }
 
-func (r *ComboPlanResolver) BuildCandidateMap(ctx context.Context, combo *ComboModel, now time.Time) (map[ComboTargetKey]ComboTargetCandidate, error) {
+func (r *ComboPlanResolver) BuildCandidateMap(ctx context.Context, combo *ComboModel) (map[ComboTargetKey]ComboTargetCandidate, error) {
 	out := make(map[ComboTargetKey]ComboTargetCandidate)
 	if r == nil || combo == nil {
 		return out, nil
@@ -74,24 +77,26 @@ func (r *ComboPlanResolver) BuildCandidateMap(ctx context.Context, combo *ComboM
 		if err != nil {
 			return nil, err
 		}
-		candidate := buildComboTargetCandidate(target, group, accounts, now)
+		candidate := buildComboTargetCandidate(r.registry, target, group, accounts)
 		out[ComboKeyForTarget(target)] = candidate
 	}
 	return out, nil
 }
 
-func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Account, now time.Time) ComboTargetCandidate {
+func buildComboTargetCandidate(registry *ModelRegistry, target ComboTarget, group *Group, accounts []Account) ComboTargetCandidate {
 	candidate := ComboTargetCandidate{
 		Target:         target,
 		Group:          group,
 		GroupPlatform:  group.Platform,
 		GroupAllowlist: group.ModelAllowlist,
 		Endpoints:      comboGroupEndpoints(group),
+		VisionKnown:    true,
 	}
 	ready := 0
-	visionSupported := 0
+	visionSupported, videoSupported := 0, 0
 	bridgesVideo := false
 	videoCarriers := make(map[string]int, len(candidate.Endpoints))
+	efforts := comboEffortAgreement{known: true}
 	for i := range accounts {
 		account := &accounts[i]
 		if !comboAccountServesModel(group, account, target.ModelID) {
@@ -102,8 +107,17 @@ func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Acco
 		}
 		ready++
 		candidate.ReadyAccountIDs = append(candidate.ReadyAccountIDs, account.ID)
-		if comboAccountSupportsImageInput(account, target.ModelID) {
+		model := comboAccountUpstreamModel(account, target.ModelID)
+		capabilities := comboModelCapabilities(registry, target, account, model)
+		efforts.add(capabilities)
+		candidate.recordRegistryMatch(target, model, capabilities)
+		if comboAccountSupportsImageInput(account, model, capabilities) {
 			visionSupported++
+		} else if capabilities.Image == nil {
+			candidate.VisionKnown = false
+		}
+		if capabilities.Video != nil && *capabilities.Video {
+			videoSupported++
 		}
 		if account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead) {
 			bridgesVideo = true
@@ -115,6 +129,16 @@ func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Acco
 		}
 	}
 	candidate.ReadyAccounts = ready
+	if ready == 0 {
+		capabilities := comboModelCapabilities(registry, target, nil, target.ModelID)
+		efforts.add(capabilities)
+		candidate.recordRegistryMatch(target, target.ModelID, capabilities)
+	}
+	if target.EffortLevels != nil {
+		efforts = comboEffortAgreement{known: true, levels: target.EffortLevels}
+	}
+	candidate.EffortKnown = efforts.known
+	candidate.EffortLevelsByEndpoint = comboEffortLevelsByEndpoint(efforts.levels)
 	switch target.VisionMode {
 	case ComboCapabilityYes, ComboCapabilityNo:
 		candidate.SupportsVision = target.VisionMode == ComboCapabilityYes
@@ -132,11 +156,43 @@ func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Acco
 		candidate.VideoEndpoints = candidate.Endpoints
 	case target.VideoMode == ComboCapabilityYes:
 		candidate.VideoEndpoints = candidate.VideoPaths
+	case ready > 0 && videoSupported == ready:
+		candidate.VideoEndpoints = candidate.VideoPaths
 	case bridgesVideo:
 		candidate.VideoEndpoints = []string{CompositeRouteEndpointResponses}
 	}
-	candidate.EffortLevelsByEndpoint = comboEffortLevelsByEndpoint(group.Platform, target.ModelID)
 	return candidate
+}
+
+// comboEffortAgreement keeps the levels every account accepts; one unknown account makes the whole answer unknown.
+type comboEffortAgreement struct {
+	known  bool
+	seen   bool
+	levels []string
+}
+
+func (a *comboEffortAgreement) add(capabilities ModelCapabilities) {
+	switch {
+	case !a.known:
+	case !capabilities.EffortKnown:
+		a.known, a.levels = false, nil
+	case !a.seen:
+		a.levels = slices.Clone(capabilities.EffortLevels)
+	default:
+		a.levels = slices.DeleteFunc(a.levels, func(level string) bool { return !slices.Contains(capabilities.EffortLevels, level) })
+	}
+	a.seen = true
+}
+
+func (c *ComboTargetCandidate) recordRegistryMatch(target ComboTarget, model string, capabilities ModelCapabilities) {
+	c.RegistryModels = appendUnique(c.RegistryModels, capabilities.RegistryID)
+	switch {
+	case capabilities.EffortKnown:
+	case target.RegistryModel != "" && capabilities.RegistryID == "":
+		c.UnmatchedModels = appendUnique(c.UnmatchedModels, target.RegistryModel)
+	default:
+		c.UnmatchedModels = appendUnique(c.UnmatchedModels, model)
+	}
 }
 
 func comboGroupEndpoints(group *Group) []string {
@@ -164,33 +220,56 @@ func comboMessagesDispatchDisabled(group *Group, endpoint string) bool {
 	return endpoint == CompositeRouteEndpointMessages || endpoint == CompositeRouteEndpointCountTokens
 }
 
-func comboEffortLevelsByEndpoint(platform, model string) map[string][]string {
-	levels := make(map[string][]string, 4)
-	for _, endpoint := range []string{
-		CompositeRouteEndpointMessages,
-		CompositeRouteEndpointCountTokens,
-		CompositeRouteEndpointChatCompletions,
-		CompositeRouteEndpointResponses,
-	} {
-		if items := ComboEffortLevelsForTarget(platform, model, endpoint); len(items) > 0 {
-			levels[endpoint] = items
-		}
+func comboEffortLevelsByEndpoint(levels []string) map[string][]string {
+	withoutMinimal := slices.DeleteFunc(slices.Clone(levels), func(level string) bool { return level == ComboEffortMinimal })
+	return map[string][]string{
+		CompositeRouteEndpointMessages:        withoutMinimal,
+		CompositeRouteEndpointCountTokens:     withoutMinimal,
+		CompositeRouteEndpointChatCompletions: levels,
+		CompositeRouteEndpointResponses:       levels,
 	}
-	return levels
 }
 
-func comboAccountSupportsImageInput(account *Account, requestedModel string) bool {
-	model := account.GetMappedModel(requestedModel)
-	if accountCodexModelSupportsImageInput(account, model) {
+// comboModelCapabilities follows the registry model picked by hand, then the matched registry model, then what the account's provider reported.
+func comboModelCapabilities(registry *ModelRegistry, target ComboTarget, account *Account, model string) ModelCapabilities {
+	if target.RegistryModel != "" {
+		capabilities, _ := registry.Lookup(target.RegistryModel)
+		return capabilities
+	}
+	return registry.Resolve(account, model).withDefaults(comboSyncedCapabilities(account, model))
+}
+
+func comboSyncedCapabilities(account *Account, model string) ModelCapabilities {
+	metadata, ok := account.GetUpstreamModelMetadata(model)
+	if !ok {
+		return ModelCapabilities{}
+	}
+	capabilities := ModelCapabilities{EffortLevels: orderedEffortLevels(metadata.SupportedReasoningLevels)}
+	capabilities.EffortKnown = len(capabilities.EffortLevels) > 0
+	if len(metadata.InputModalities) > 0 {
+		image := slices.Contains(metadata.InputModalities, ComboMediaImage)
+		capabilities.Image = &image
+	}
+	return capabilities
+}
+
+func comboAccountSupportsImageInput(account *Account, model string, capabilities ModelCapabilities) bool {
+	switch {
+	case accountDeclaresImageInputModel(account, model),
+		isOpenAIGPT6AstraModel(model) && isOfficialOpenAICodexAccount(account):
 		return true
+	case capabilities.Image != nil:
+		return *capabilities.Image
+	default:
+		return accountCodexModelSupportsImageInput(account, model) || comboPlatformModelAssumesVision(account.Platform, model)
 	}
-	if account.IsOpenAICompatible() {
-		return false
+}
+
+func appendUnique(items []string, item string) []string {
+	if item == "" || slices.Contains(items, item) {
+		return items
 	}
-	if metadata, ok := account.GetUpstreamModelMetadata(model); ok && len(metadata.InputModalities) > 0 {
-		return false
-	}
-	return comboPlatformModelAssumesVision(account.Platform, model)
+	return append(items, item)
 }
 
 func comboPlatformModelAssumesVision(platform, model string) bool {

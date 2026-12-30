@@ -35,6 +35,7 @@ type ComboService struct {
 	cfg         *config.Config
 	stateStore  ComboStateStore
 	nowFn       func() time.Time
+	registry    *ModelRegistry
 	aliases     comboAliasIndex
 	lastPrune   atomic.Int64
 }
@@ -61,10 +62,24 @@ func ProvideComboService(
 	accountRepo AccountRepository,
 	routeRepo CompositeModelRouteRepository,
 	cfg *config.Config,
+	registry *ModelRegistry,
 ) *ComboService {
 	svc := NewComboService(repo, groupRepo, accountRepo, routeRepo)
 	svc.ConfigureRuntime(cfg, nil)
+	svc.SetModelRegistry(registry)
 	return svc
+}
+
+func (s *ComboService) SetModelRegistry(registry *ModelRegistry) {
+	s.registry = registry
+}
+
+func (s *ComboService) SearchModelRegistry(query string) ModelRegistrySearchResult {
+	return s.registry.Search(query)
+}
+
+func (s *ComboService) planResolver() *ComboPlanResolver {
+	return NewComboPlanResolver(s.groupRepo, s.accountRepo, s.routeRepo, s.registry)
 }
 
 func (s *ComboService) ConfigureRuntime(cfg *config.Config, stateStore ComboStateStore) {
@@ -179,7 +194,7 @@ func (s *ComboService) Delete(ctx context.Context, id int64) error {
 
 func (s *ComboService) PreviewPlan(ctx context.Context, combo *ComboModel, req ComboRequest) (ComboPreview, error) {
 	now := s.now()
-	candidates, err := NewComboPlanBuilder(s).buildCandidates(ctx, combo, now)
+	candidates, err := NewComboPlanBuilder(s).buildCandidates(ctx, combo)
 	if err != nil {
 		return ComboPreview{}, err
 	}
@@ -236,8 +251,7 @@ func (s *ComboService) validateTargets(ctx context.Context, combo *ComboModel) e
 }
 
 func (s *ComboService) ensureActivatable(ctx context.Context, combo *ComboModel) error {
-	resolver := NewComboPlanResolver(s.groupRepo, s.accountRepo, s.routeRepo)
-	candidates, err := resolver.BuildCandidateMap(ctx, combo, s.now())
+	candidates, err := s.planResolver().BuildCandidateMap(ctx, combo)
 	if err != nil {
 		return err
 	}

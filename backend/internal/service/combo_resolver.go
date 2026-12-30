@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
 const (
@@ -65,10 +63,14 @@ type ComboTargetCandidate struct {
 	TotalAccounts          int
 	Endpoints              []string
 	SupportsVision         bool
+	VisionKnown            bool
 	VideoEndpoints         []string
 	VideoPaths             []string
 	EffortLevels           []string
 	EffortLevelsByEndpoint map[string][]string
+	EffortKnown            bool
+	RegistryModels         []string
+	UnmatchedModels        []string
 	ReasoningRequired      bool
 	RestingUntil           time.Time
 }
@@ -325,46 +327,4 @@ func comboPlatformSupportsAnthropicSurface(platform string) bool {
 	default:
 		return domain.UsesOpenAIGateway(platform)
 	}
-}
-
-func ComboEffortLevelsForTarget(platform, model, endpoint string) []string {
-	switch endpoint {
-	case CompositeRouteEndpointMessages, CompositeRouteEndpointCountTokens:
-		if levels := openAIComboEffortLevels(model); len(levels) > 0 {
-			return slices.DeleteFunc(levels, func(level string) bool { return level == ComboEffortMinimal })
-		}
-		return claude.EffortLevelsForModel(model)
-	case CompositeRouteEndpointResponses, CompositeRouteEndpointChatCompletions:
-		if levels := openAIComboEffortLevels(model); len(levels) > 0 {
-			return levels
-		}
-		return claude.EffortLevelsForModel(model)
-	default:
-		return nil
-	}
-}
-
-func openAIComboEffortLevels(model string) []string {
-	trimmed := strings.TrimSpace(model)
-	if trimmed == "" {
-		return nil
-	}
-	if !isOpenAICodexReasoningGPTModel(trimmed) {
-		return nil
-	}
-	levels := []string{ComboEffortMinimal, ComboEffortLow, ComboEffortMedium, ComboEffortHigh, ComboEffortXHigh, ComboEffortMax}
-	if !openAIComboSupportsMinimal(trimmed) {
-		levels = levels[1:]
-	}
-	if usesLegacyOpenAIMaxEffort(trimmed) {
-		levels = levels[:len(levels)-1]
-	}
-	return levels
-}
-
-func openAIComboSupportsMinimal(model string) bool {
-	if openai.GPT62ModelID(model) != "" || openai.GPT63ModelID(model) != "" {
-		return false
-	}
-	return !openai.IsGPT61SolModelSpelling(model) && !openai.IsGPT61TerraModelSpelling(model)
 }

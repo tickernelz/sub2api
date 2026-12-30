@@ -11,7 +11,7 @@ func RejectsTemperature(model string) bool {
 	if Claude56ModelID(model) != "" || IsOpus55(model) || IsFable52(model) || IsMythos52(model) {
 		return true
 	}
-	id := normalizeEffortModelID(model)
+	id := CanonicalModelID(model)
 	for _, family := range temperatureRejectingFamilies {
 		if id == family || strings.HasPrefix(id, family+"-") {
 			return true

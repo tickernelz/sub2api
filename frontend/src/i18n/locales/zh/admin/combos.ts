@@ -59,8 +59,28 @@ export default {
       no: '不支持',
       unknown: '未知',
       automatic: '{value}（自动）',
-      manual: '{value}（手动）',
+      matched: '{value}（已匹配）',
+      manual: '{value}（自定义）',
       modes: { auto: '自动', yes: '支持', no: '不支持' }
+    },
+    details: {
+      matched: '模型信息来自 {model}',
+      matchedByHand: '已手动匹配 {model}',
+      title: '模型信息',
+      customEffort: '自定义推理强度',
+      unmatched: '未找到 {models} 的信息。请匹配模型或设置推理强度级别。',
+      match: '匹配已知模型',
+      matchFor: '{model} 对应的已知模型',
+      matchAuto: '自动匹配',
+      search: '按模型或提供商搜索',
+      source: '推理强度、图片和视频依据公开的 models.dev 列表。',
+      updated: '来自 models.dev，更新于 {time}。',
+      unavailable: '尚未下载 models.dev 列表。',
+      searchFailed: '无法搜索模型列表。',
+      effort: '推理强度级别',
+      effortCustom: '自行设置级别',
+      effortCustomHint: '仅发送勾选的级别。如果模型没有推理强度设置，请全部不勾选。',
+      effortAutoHint: '依据匹配的模型。'
     },
     editor: {
       createTitle: '创建组合',
@@ -101,7 +121,8 @@ export default {
       readsVideoFor: '{model} 读取视频',
       videoThrough: '视频可通过 {apis} 传给此模型。',
       videoNoPath: '当前账号无法把视频传给此模型，因此视频请求会跳过它。',
-      effortUpTo: '推理强度最高 {level}',
+      effortLevels: '推理强度：{levels}',
+      effortUnknown: '推理强度：未知',
       effortNone: '不支持推理强度',
       behavior: '行为',
       allowVision: '接受图片',
@@ -144,6 +165,7 @@ export default {
       skipped: '已跳过：{reason}',
       effortExact: '推理强度 {effective}',
       effortAdapted: '推理强度 {target} → {effective}，为该模型支持的最高级别',
+      effortUnknown: '该模型支持的推理强度未知，因此不发送 {target}',
       effortOmitted: '该模型不支持推理强度 {target}，因此不发送'
     },
     reasons: {

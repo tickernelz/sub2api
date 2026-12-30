@@ -276,6 +276,7 @@ func ProvideAccountTestService(
 	openAIGatewayService *OpenAIGatewayService,
 	settingService *SettingService,
 	pluginManager *PluginManager,
+	modelRegistry *ModelRegistry,
 ) *AccountTestService {
 	service := NewAccountTestService(
 		accountRepo,
@@ -288,6 +289,7 @@ func ProvideAccountTestService(
 		tlsFPProfileService,
 	)
 	service.agentIdentityWS = openAIGatewayService
+	service.modelRegistry = modelRegistry
 	service.SetOpenAIGatewayService(openAIGatewayService)
 	service.SetSettingService(settingService)
 	service.SetPluginManager(pluginManager)
@@ -914,6 +916,7 @@ var ProviderSet = wire.NewSet(
 	NewUsageService,
 	NewDashboardService,
 	ProvidePricingService,
+	ProvideModelRegistry,
 	NewBillingService,
 	ProvideBillingCacheService,
 	NewAnnouncementService,

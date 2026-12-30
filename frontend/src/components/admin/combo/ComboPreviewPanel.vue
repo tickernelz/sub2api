@@ -72,7 +72,7 @@
               <p class="break-all font-medium">{{ row.model_id }}</p>
               <p>{{ groupName(row.group_id) }}</p>
               <p v-if="row.state === 'skipped'">{{ t('admin.combos.preview.skipped', { reason: reasonLabel(row.skip_reason) }) }}</p>
-              <p v-else-if="row.effort_omitted">{{ t('admin.combos.preview.effortOmitted', { target: row.target_effort }) }}</p>
+              <p v-else-if="row.effort_omitted">{{ t(`admin.combos.preview.${row.effort_known ? 'effortOmitted' : 'effortUnknown'}`, { target: row.target_effort }) }}</p>
               <p v-else-if="row.target_effort && row.target_effort !== row.effective_effort">
                 {{ t('admin.combos.preview.effortAdapted', { target: row.target_effort, effective: row.effective_effort }) }}
               </p>
