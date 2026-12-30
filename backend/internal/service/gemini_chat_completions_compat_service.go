@@ -587,11 +587,13 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 	anthState := apicompat.NewAnthropicEventToResponsesState()
 	anthState.Model = originalModel
 	var ccState *apicompat.ResponsesEventToChatState
+	var replay *chatStreamReplay
 	var clientToolRestorer *apicompat.ResponsesClientToolStreamRestorer
 	if opts.protocol == geminiOpenAIProtocolChatCompletions {
 		ccState = apicompat.NewResponsesEventToChatState()
 		ccState.Model = originalModel
 		ccState.IncludeUsage = opts.includeUsage
+		replay = newChatStreamReplay(c, ccState)
 	} else {
 		clientToolRestorer = apicompat.NewResponsesClientToolStreamRestorer(opts.clientToolMapping)
 	}
@@ -609,6 +611,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 	}
 
 	writeChatChunk := func(chunk apicompat.ChatCompletionsChunk) bool {
+		replay.observeChunk(&chunk)
 		sse, err := apicompat.ChatChunkToSSE(chunk)
 		if err != nil {
 			return false
@@ -887,7 +890,15 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 				clientDisconnect = true
 				return streamResult(), nil
 			}
+			if retryErr := replay.readRetryError(err); retryErr != nil {
+				return nil, retryErr
+			}
 			return nil, fmt.Errorf("stream read error: %w", err)
+		}
+	}
+	if finishReason == "" {
+		if retryErr := replay.readRetryError(ErrOpenAIUpstreamStreamTruncated); retryErr != nil {
+			return nil, retryErr
 		}
 	}
 

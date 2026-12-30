@@ -166,6 +166,9 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		if foErr := s.failoverOpenAIUpstreamHTTPError(ctx, c, account, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
 			return nil, foErr
 		}
+		if UpstreamOutputReplayable(c) {
+			return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
+		}
 		return s.handleErrorResponse(ctx, resp, c, account, chatBody, billingModel)
 	}
 
@@ -325,11 +328,15 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	requestID := resp.Header.Get("x-request-id")
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
 
-	state := apicompat.NewChatCompletionsToResponsesStreamState(originalModel)
-	state.CustomTools = customTools
-	state.FunctionTools = functionTools
-	state.ToolSearchDeclared = toolSearch
-	state.NamespaceTools = namespaceTools
+	state, resuming := resumedUpstreamOutput[*apicompat.ChatCompletionsToResponsesStreamState](c)
+	if !resuming {
+		state = apicompat.NewChatCompletionsToResponsesStreamState(originalModel)
+		state.CustomTools = customTools
+		state.FunctionTools = functionTools
+		state.ToolSearchDeclared = toolSearch
+		state.NamespaceTools = namespaceTools
+	}
+	reasoningOnly := true
 	clientDisconnected := false
 
 	writeEvents := func(events []apicompat.ResponsesStreamEvent) {
@@ -359,10 +366,24 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	}
 
 	scan := s.scanCCStream(c, resp, account, upstreamModel, "openai responses chat fallback", requestID, startTime, func(_ []byte, chunk *apicompat.ChatCompletionsChunk) {
+		reasoningOnly = reasoningOnly && chatChunkReasoningOnly(chunk)
+		if resuming {
+			chunk.ID = ""
+		}
 		events := apicompat.ChatCompletionsChunkToResponsesEvents(chunk, state)
 		s.cacheReasoningItemsFromEvents(events)
 		writeEvents(events)
 	})
+
+	if streamErr := scan.Err; reasoningOnly && !clientDisconnected && (streamErr != nil || (!scan.SawDone && state.FinishReason == "")) {
+		if streamErr == nil {
+			streamErr = ErrOpenAIUpstreamStreamTruncated
+		}
+		markUpstreamOutputReplayable(c, state)
+		if retryErr := upstreamReadQuickRetryError(c, streamErr); retryErr != nil {
+			return nil, retryErr
+		}
+	}
 
 	if scan.Err != nil {
 		return &OpenAIForwardResult{

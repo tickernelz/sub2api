@@ -290,12 +290,17 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsAnthropic(
 	requestID := resp.Header.Get("x-request-id")
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
 
-	anthropicState := apicompat.NewChatCompletionsToAnthropicStreamState(compositeClientModel(c.Request.Context(), originalModel))
+	anthropicState, resuming := resumedUpstreamOutput[*apicompat.ChatCompletionsToAnthropicStreamState](c)
+	if !resuming {
+		anthropicState = apicompat.NewChatCompletionsToAnthropicStreamState(compositeClientModel(c.Request.Context(), originalModel))
+	}
+	reasoningOnly := true
 	clientDisconnected := false
 
 	// 与 responses 兄弟不同：客户端断开后仍继续做事件转换（喂 anthropicState），
 	// 仅跳过写出，保证 finalize 阶段的 usage 汇总不受断开影响。
 	emitChunk := func(_ []byte, chunk *apicompat.ChatCompletionsChunk) {
+		reasoningOnly = reasoningOnly && chatChunkReasoningOnly(chunk)
 		// CC chunk → Anthropic events (direct, single state machine)
 		anthropicEvents := apicompat.ChatCompletionsChunkToAnthropicEvents(chunk, anthropicState)
 		if clientDisconnected {
@@ -320,10 +325,23 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsAnthropic(
 	scan := s.scanCCStream(c, resp, account, upstreamModel, "openai messages chat fallback", requestID, startTime, emitChunk)
 	usage := scan.Usage
 
+	if streamErr := scan.Err; reasoningOnly && !clientDisconnected && (streamErr != nil || (!scan.SawDone && anthropicState.FinishReason == "")) {
+		if streamErr == nil {
+			streamErr = ErrOpenAIUpstreamStreamTruncated
+		}
+		markUpstreamOutputReplayable(c, anthropicState)
+		if retryErr := upstreamReadQuickRetryError(c, streamErr); retryErr != nil {
+			return nil, retryErr
+		}
+	}
+
 	if scan.Err != nil {
 		// Broken upstream read: skip finalization so no synthetic message_stop
 		// masks the truncation, and surface the error to flag usage incomplete
 		// (mirrors forwardResponsesViaRawChatCompletions).
+		if c.Writer.Written() && !clientDisconnected && c.Request.Context().Err() == nil {
+			writeAnthropicError(c, http.StatusBadGateway, "api_error", "Upstream response stream was interrupted")
+		}
 		return &OpenAIForwardResult{
 			RequestID:                     requestID,
 			UpstreamHeaders:               resp.Header,

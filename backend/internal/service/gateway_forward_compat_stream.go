@@ -237,6 +237,9 @@ func finishAnthropicCompatStreamFailure(c *gin.Context, writerSizeBeforeStream i
 			sseErr.ObservedUsage = &usageCopy
 		}
 		if c.Writer.Size() != writerSizeBeforeStream {
+			if retryErr := failure.quickRetryError(c); retryErr != nil {
+				return nil, retryErr
+			}
 			writeFailure()
 		}
 		return nil, failure.err

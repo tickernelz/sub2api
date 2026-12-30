@@ -971,6 +971,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	// 网关作为计费链路的一环，不能把下游 usage 输出绑定到客户端是否显式请求。
 	// raw Chat Completions 直转路径已经强制透出 usage，这里保持同样行为，避免级联代理计费为 0。
 	state.IncludeUsage = true
+	replay := newChatStreamReplay(c, state)
 
 	var usage OpenAIUsage
 	var firstTokenMs *int
@@ -1109,7 +1110,10 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			if strings.TrimSpace(event.Type) == "error" {
 				shouldFailover = openAIStreamErrorEventShouldFailover(payloadBytes, message)
 			}
-			if !clientOutputStarted && shouldFailover {
+			if shouldFailover && clientOutputStarted && !clientDisconnected && searchCount == 0 {
+				replay.mark()
+			}
+			if shouldFailover && (!clientOutputStarted || pendingUpstreamQuickRetryError(c, payloadBytes) != nil) {
 				streamFailoverErr = s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payloadBytes, message, upstreamModel, resp.Header)
 				return true
 			}
@@ -1160,9 +1164,11 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			return true
 		}
 
+		replay.observeResponsesEvent(&event)
 		chunks := apicompat.ResponsesEventToChatChunks(&event, state)
 		if !clientDisconnected {
 			for _, chunk := range chunks {
+				replay.observeChunk(&chunk)
 				refusalDetector.ObserveChatChunk(chunk)
 				sse, err := apicompat.ChatChunkToSSE(chunk)
 				if err != nil {
@@ -1220,6 +1226,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 		}
 		if finalChunks := apicompat.FinalizeResponsesChatStream(state); len(finalChunks) > 0 && !clientDisconnected {
 			for _, chunk := range finalChunks {
+				replay.observeChunk(&chunk)
 				refusalDetector.ObserveChatChunk(chunk)
 				sse, err := apicompat.ChatChunkToSSE(chunk)
 				if err != nil {
@@ -1312,11 +1319,21 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			if !openAIStreamClientOutputStarted(c, clientOutputStarted) {
 				return nil, s.newOpenAIStreamReadFailoverError(c, account, resp.Header, requestID, err)
 			}
+			if searchCount == 0 {
+				if retryErr := replay.readRetryError(err); retryErr != nil {
+					return nil, retryErr
+				}
+			}
 			s.recordOpenAIStreamReadErrorAfterOutput(c, account, false, requestID, err)
 		}
 		return resultWithUsage(), newOpenAIUpstreamStreamReadError(err)
 	}
 	missingTerminalErr := func() (*OpenAIForwardResult, error) {
+		if !clientDisconnected && searchCount == 0 {
+			if retryErr := replay.readRetryError(ErrOpenAIUpstreamStreamTruncated); retryErr != nil {
+				return nil, retryErr
+			}
+		}
 		return resultWithUsage(), fmt.Errorf("stream usage incomplete: missing terminal event")
 	}
 	processFrame := func(frame openAICompatSSEFrame) bool {

@@ -367,6 +367,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 	anthState.Model = originalModel
 	ccState := apicompat.NewResponsesEventToChatState()
 	ccState.Model = originalModel
+	replay := newChatStreamReplay(c, ccState)
 
 	var usage ClaudeUsage
 	var firstTokenMs *int
@@ -431,6 +432,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 		if clientDisconnected {
 			return false // 已断开：不再写客户端，只排水上游累计 usage
 		}
+		replay.observeChunk(&chunk)
 		sse, err := apicompat.ChatChunkToSSE(chunk)
 		if err != nil {
 			return false
@@ -469,6 +471,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 			return false
 		}
 
+		replay.observeAnthropicEvent(event)
 		responsesEvents := apicompat.AnthropicEventToResponsesEvents(event, anthState)
 		for _, resEvt := range responsesEvents {
 			ccChunks := apicompat.ResponsesEventToChatChunks(&resEvt, ccState)
@@ -537,6 +540,9 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
 		UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+		if !clientDisconnected {
+			replay.mark()
+		}
 		if retryErr := failure.quickRetryError(c); retryErr != nil {
 			return nil, retryErr
 		}

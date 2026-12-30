@@ -22,7 +22,7 @@ const (
 
 type upstreamQuickRetryPendingKey struct{}
 
-// ForwardWithUpstreamQuickRetry replays forward on the same account after an upstream-side failure that produced no client output.
+// ForwardWithUpstreamQuickRetry replays forward on the same account after an upstream-side failure, while the client holds no output or only replayable reasoning.
 func ForwardWithUpstreamQuickRetry[T any](ctx context.Context, c *gin.Context, account *Account, forward func(context.Context) (*T, error)) (*T, error) {
 	defer setUpstreamQuickRetryAvailable(c, false)
 	var lastErr error
@@ -36,11 +36,15 @@ func ForwardWithUpstreamQuickRetry[T any](ctx context.Context, c *gin.Context, a
 		sizeBefore := OpenAICompactKeepaliveAdjustedWrittenSize(c)
 		result, err := forward(attemptCtx)
 		var failoverErr *UpstreamFailoverError
-		if lastErr != nil && errors.As(err, &failoverErr) && failoverErr.IsCredentialFailure() {
+		if errors.As(err, &failoverErr) && lastErr != nil && failoverErr.IsCredentialFailure() {
 			return result, lastErr
 		}
+		replayable := UpstreamOutputReplayable(c)
+		if replayable && failoverErr != nil {
+			failoverErr.RetryableOnSameAccount = false
+		}
 		if err == nil || !pending || !upstreamQuickRetryAllowed(err) ||
-			OpenAICompactKeepaliveAdjustedWrittenSize(c) != sizeBefore ||
+			(OpenAICompactKeepaliveAdjustedWrittenSize(c) != sizeBefore && !replayable) ||
 			upstreamQuickRetriesRemaining(c, account) <= 0 ||
 			ctx.Err() != nil || c.Request.Context().Err() != nil {
 			return result, err
@@ -173,7 +177,7 @@ func upstreamPayloadQuickRetryError(c *gin.Context, payload []byte) error {
 }
 
 func pendingUpstreamQuickRetryError(c *gin.Context, body []byte) error {
-	if c == nil || !c.GetBool(upstreamQuickRetryAvailableKey) || c.Writer.Written() ||
+	if c == nil || !c.GetBool(upstreamQuickRetryAvailableKey) || (c.Writer.Written() && !UpstreamOutputReplayable(c)) ||
 		GetOpsCyberPolicy(c) != nil || GetOpsOpenAISafety(c) != nil {
 		return nil
 	}
