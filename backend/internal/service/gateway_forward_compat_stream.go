@@ -213,6 +213,17 @@ func (st *anthropicCompatStream) failure() *anthropicCompatStreamFailure {
 	}
 }
 
+func (f *anthropicCompatStreamFailure) quickRetryError(c *gin.Context) error {
+	var sseErr *sseStreamErrorEventError
+	if errors.As(f.err, &sseErr) {
+		return upstreamPayloadQuickRetryError(c, []byte(sseErr.RawData))
+	}
+	if f.errType == "stream_incomplete" {
+		return pendingUpstreamQuickRetryError(c, openAITransportFailoverBody)
+	}
+	return upstreamReadQuickRetryError(c, f.err)
+}
+
 // finishAnthropicCompatStreamFailure 按失败原因收尾，返回交给调用方的结果与错误。
 // 上游流内 error 事件与 /v1/messages 一致：不计费，返回 sseStreamErrorEventError
 // 由调用方转为 UpstreamFailoverError；尚未向客户端写出内容时不写终止错误，由
@@ -229,6 +240,9 @@ func finishAnthropicCompatStreamFailure(c *gin.Context, writerSizeBeforeStream i
 			writeFailure()
 		}
 		return nil, failure.err
+	}
+	if retryErr := failure.quickRetryError(c); retryErr != nil {
+		return nil, retryErr
 	}
 	writeFailure()
 	if !result.Usage.hasObservedTokens() {

@@ -1068,7 +1068,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				defer workingLease.ReleaseAll()
 				forwardCtx = openaivideo.WithWorkingLease(forwardCtx, workingLease)
 			}
-			return h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
+			return service.ForwardWithUpstreamQuickRetry(forwardCtx, c, account, func(attemptCtx context.Context) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.Forward(attemptCtx, c, account, attemptBody)
+			})
 		}()
 		if videoSlotErr != nil {
 			h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "server_error", videoSlotErr.Error(), streamStarted)
@@ -1771,7 +1773,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			if isPoolAttemptMsg {
 				forwardCtx = attemptPolicyMsg.AttemptCtx
 			}
-			return h.gatewayService.ForwardAsAnthropic(forwardCtx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
+			return service.ForwardWithUpstreamQuickRetry(forwardCtx, c, account, func(attemptCtx context.Context) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.ForwardAsAnthropic(attemptCtx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
+			})
 		}()
 		var cyberBlockBodyMsg []byte
 		if service.GetOpsCyberPolicy(c) != nil {

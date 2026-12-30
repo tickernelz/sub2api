@@ -29,19 +29,23 @@ func chatKeepaliveStallThenEnd(terminal string) *http.Response {
 	return preContentSSEResponse(pr)
 }
 
-// serveChatKeepaliveFailover stalls the first account past a keepalive, ends it
-// with terminal, and lets any later account succeed. The request is large enough
+// serveChatKeepaliveFailover stalls the first account past a keepalive, ends every
+// quick attempt with terminal, and lets any later account succeed. The request is large enough
 // (>= 64 KiB) for the silent-refusal detector to hold back the role chunk, so the
 // keepalive is the only thing written.
 func serveChatKeepaliveFailover(t *testing.T, accountCount int, terminal string) (*httptest.ResponseRecorder, *preContentFailoverUpstream) {
 	t.Helper()
+	failures := 3
+	if terminal == chatKeepaliveEmptyStop {
+		failures = 1
+	}
 	return serveMessagesScenario(t, preContentFailoverScenario{
 		path:     "/v1/chat/completions",
 		accounts: preContentAccounts(accountCount),
 		requestBody: `{"model":"gpt-5.4","messages":[{"role":"user","content":"` +
 			strings.Repeat("a", 70*1024) + `"}],"stream":true}`,
 		respond: func(call int) (*http.Response, error) {
-			if call == 1 {
+			if call <= failures {
 				return chatKeepaliveStallThenEnd(terminal), nil
 			}
 			return preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerSuccess))), nil
@@ -53,15 +57,16 @@ func TestOpenAIChatFailsOverAfterKeepaliveOnlyWrite(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		terminal string
+		calls    int
 	}{
-		{name: "upstream failure", terminal: preContentHandlerFailed},
-		{name: "silent refusal", terminal: chatKeepaliveEmptyStop},
+		{name: "upstream failure", terminal: preContentHandlerFailed, calls: 4},
+		{name: "silent refusal", terminal: chatKeepaliveEmptyStop, calls: 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rec, upstream := serveChatKeepaliveFailover(t, 2, tt.terminal)
 
 			body := rec.Body.String()
-			require.Equal(t, 2, upstream.calls(), "body: %q", body)
+			require.Equal(t, tt.calls, upstream.calls(), "body: %q", body)
 			require.True(t, strings.HasPrefix(body, ":\n\n"), "body: %q", body)
 			require.Contains(t, body, "answer from second account")
 			require.NotContains(t, body, "event: error")
@@ -74,7 +79,7 @@ func TestOpenAIChatKeepaliveThenFailoverExhaustedEndsWithSSEError(t *testing.T) 
 	rec, upstream := serveChatKeepaliveFailover(t, 1, preContentHandlerFailed)
 
 	body := rec.Body.String()
-	require.Equal(t, 1, upstream.calls(), "body: %q", body)
+	require.Equal(t, 3, upstream.calls(), "body: %q", body)
 	require.True(t, strings.HasPrefix(body, ":\n\n"), "body: %q", body)
 	require.Contains(t, body, "event: error\ndata: {")
 	requireNoBareJSONLine(t, body)
@@ -94,7 +99,7 @@ func TestOpenAIChatKeepaliveThenSecondAccountHTTPErrorIsSSE(t *testing.T) {
 		accounts:    preContentAccounts(2),
 		requestBody: `{"model":"gpt-5.4","messages":[{"role":"user","content":"` + strings.Repeat("a", 70*1024) + `"}],"stream":true}`,
 		respond: func(call int) (*http.Response, error) {
-			if call == 1 {
+			if call <= 3 {
 				return chatKeepaliveStallThenEnd(preContentHandlerFailed), nil
 			}
 			return &http.Response{
@@ -106,7 +111,7 @@ func TestOpenAIChatKeepaliveThenSecondAccountHTTPErrorIsSSE(t *testing.T) {
 	})
 
 	body := rec.Body.String()
-	require.Equal(t, 2, upstream.calls(), "body: %q", body)
+	require.Equal(t, 4, upstream.calls(), "body: %q", body)
 	require.Equal(t, 1, strings.Count(body, `"error":`), "body: %q", body)
 	require.Contains(t, body, "data: {\"error\":")
 	requireNoBareJSONLine(t, body)
@@ -132,7 +137,7 @@ func TestCompositePoolChatKeepaliveFailover(t *testing.T) {
 			h := newCompositePoolMessagesHarness(t, accounts)
 			h.handler.cfg.Gateway.StreamKeepaliveInterval = 1
 			h.openAIUpstream.respond = func(_ compositePoolUpstreamCall, index int) *http.Response {
-				if index == 0 {
+				if index < 3 {
 					return chatKeepaliveStallThenEnd(preContentHandlerFailed)
 				}
 				return preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerSuccess)))
@@ -143,7 +148,7 @@ func TestCompositePoolChatKeepaliveFailover(t *testing.T) {
 			h.handler.ChatCompletions(c)
 
 			body := rec.Body.String()
-			require.Len(t, h.openAIUpstream.snapshot(), tt.count, "body: %q", body)
+			require.Len(t, h.openAIUpstream.snapshot(), 2+tt.count, "body: %q", body)
 			require.True(t, strings.HasPrefix(body, ":\n\n"), "body: %q", body)
 			requireNoBareJSONLine(t, body)
 			if tt.count > 1 {

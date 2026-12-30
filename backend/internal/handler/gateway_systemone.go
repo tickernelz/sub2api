@@ -214,7 +214,9 @@ func (h *GatewayHandler) SystemOne(c *gin.Context) {
 		service.SetOpsUpstreamModel(c, model)
 
 		forwardStart := time.Now()
-		result, forwardErr := h.gatewayService.ForwardSystemOne(c.Request.Context(), c, account, body, model)
+		result, forwardErr := service.ForwardWithUpstreamQuickRetry(c.Request.Context(), c, account, func(ctx context.Context) (*service.SystemOneForwardResult, error) {
+			return h.gatewayService.ForwardSystemOne(ctx, c, account, body, model)
+		})
 		if accountRelease != nil {
 			accountRelease()
 		}

@@ -372,6 +372,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	pendingLines := make([]string, 0, 8)
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
+	var payloadRetryErr error
 	prelude := quickRetry
 	preludeBytes := 0
 
@@ -419,6 +420,11 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			if trimmedPayload != "[DONE]" {
 				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
 				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), requestID)
+				if !clientOutputStarted {
+					if payloadRetryErr = upstreamPayloadQuickRetryError(c, []byte(trimmedPayload)); payloadRetryErr != nil {
+						return
+					}
+				}
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
 				if u := extractCCStreamUsage(payload); u != nil {
 					usage = *u
@@ -440,14 +446,14 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 
 	var scanErr error
 	if streamInterval <= 0 {
-		for scanner.Scan() {
+		for payloadRetryErr == nil && scanner.Scan() {
 			handleLine(scanner.Text())
 		}
 		scanErr = scanner.Err()
 	} else {
 		pump := newAnthropicNativeLinePump(scanner, streamInterval, s.cfg)
 		defer pump.stop()
-		for {
+		for payloadRetryErr == nil {
 			line, rerr := pump.next()
 			if rerr != nil {
 				if !errors.Is(rerr, io.EOF) {
@@ -461,6 +467,10 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				flushToClient()
 			}
 		}
+	}
+	if payloadRetryErr != nil {
+		_ = resp.Body.Close()
+		return nil, payloadRetryErr
 	}
 	flushToClient()
 
@@ -629,6 +639,9 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	requestID := resp.Header.Get("x-request-id")
 	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
 	if err != nil {
+		if retryErr := upstreamReadQuickRetryError(c, err); retryErr != nil {
+			return nil, retryErr
+		}
 		if !errors.Is(err, ErrUpstreamResponseBodyTooLarge) {
 			writeChatCompletionsError(c, http.StatusBadGateway, "api_error", "Failed to read upstream response")
 		}
@@ -640,6 +653,9 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	}
 	observer.ObserveOpenAI(respBody, strings.TrimSpace(gjson.GetBytes(respBody, "type").String()))
 	MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, requestID)
+	if retryErr := upstreamPayloadQuickRetryError(c, respBody); retryErr != nil {
+		return nil, retryErr
+	}
 
 	var usage OpenAIUsage
 	if parsedUsage, ok := extractOpenAIUsageFromJSONBytes(respBody); ok {

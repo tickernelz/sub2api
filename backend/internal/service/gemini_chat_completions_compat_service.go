@@ -180,7 +180,8 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 			if resp.StatusCode == http.StatusTooManyRequests {
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
-			if attempt < maxAttempts {
+			if attempt < maxAttempts && geminiSameAccountRetryAllowed(account, resp.StatusCode, respBody) {
+				noteUpstreamQuickRetry(c, account)
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
 					upstreamReqID = resp.Header.Get("x-goog-request-id")
@@ -281,6 +282,9 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 	} else if useUpstreamStream {
 		collected, usageObj, err := collectGeminiSSE(s.cfg, resp.Body, account.Type == AccountTypeOAuth)
 		if err != nil {
+			if retryErr := upstreamReadQuickRetryError(c, err); retryErr != nil {
+				return nil, retryErr
+			}
 			return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadGateway, "upstream_error", "Failed to read upstream stream")
 		}
 		collectedBytes, _ := json.Marshal(collected)
@@ -493,6 +497,9 @@ func (s *GeminiMessagesCompatService) handleOpenAINonStreamingResponseFromGemini
 	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
 	if err != nil {
 		return nil, err
+	}
+	if retryErr := upstreamPayloadQuickRetryError(c, respBody); retryErr != nil {
+		return nil, retryErr
 	}
 	if isOAuth {
 		if unwrappedBody, uwErr := unwrapGeminiResponse(respBody); uwErr == nil {

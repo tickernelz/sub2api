@@ -291,6 +291,9 @@ func (s *OpenAIGatewayService) handleResponsesBufferedFromNativeAnthropic(
 		if streamStatus.upstreamErrPayload != "" && (GetOpsCyberPolicy(c) != nil || GetOpsOpenAISafety(c) != nil) {
 			statusCode, errCode = http.StatusBadRequest, "invalid_request_error"
 		}
+		if retryErr := failure.quickRetryError(c); retryErr != nil {
+			return nil, retryErr
+		}
 		writeResponsesError(c, statusCode, errCode, failure.message)
 		return &OpenAIForwardResult{
 			RequestID: requestID, UpstreamHeaders: resp.Header, Usage: claudeUsageToOpenAIUsage(&usage),
@@ -525,6 +528,9 @@ func (s *OpenAIGatewayService) handleResponsesStreamingFromNativeAnthropic(
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
 		UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+		if retryErr := failure.quickRetryError(c); retryErr != nil {
+			return nil, retryErr
+		}
 		if !clientDisconnected {
 			writeAnthropicCompatResponsesStreamFailure(c, state, clientToolRestorer, failure)
 		}

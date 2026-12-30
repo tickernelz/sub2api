@@ -255,6 +255,7 @@ func (s *GatewayService) executeBedrockUpstream(
 				if err := sleepWithContext(ctx, delay); err != nil {
 					return nil, err
 				}
+				noteUpstreamQuickRetry(c, account)
 				continue
 			}
 			break

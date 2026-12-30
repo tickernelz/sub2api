@@ -614,6 +614,9 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		if streamStatus.upstreamErrPayload != "" && MarkClaudeSafeguardError(c, "", http.StatusOK, []byte(streamStatus.upstreamErrPayload), &usage) {
 			statusCode, errCode = http.StatusBadRequest, "invalid_request_error"
 		}
+		if retryErr := failure.quickRetryError(c); retryErr != nil {
+			return nil, retryErr
+		}
 		writeResponsesError(c, statusCode, errCode, failure.message)
 		return &ForwardResult{
 			UpstreamResponseModel:         observer.Model(),

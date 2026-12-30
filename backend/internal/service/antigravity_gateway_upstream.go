@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -82,6 +83,9 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 	resp, err := s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
 	if err != nil {
 		logger.LegacyPrintf("service.antigravity_gateway", "%s upstream request failed: %v", prefix, err)
+		if upstreamQuickRetryPending(ctx) && !errors.Is(err, context.Canceled) && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(err) {
+			return nil, &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: gatewayTransportFailoverBody}
+		}
 		return nil, fmt.Errorf("upstream request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -94,6 +98,10 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 			if mark := GetOpsCyberPolicy(c); mark != nil {
 				setOpsUpstreamError(c, resp.StatusCode, mark.Message, truncateString(string(respBody), 2048))
 			}
+		}
+
+		if upstreamQuickRetryPending(ctx) && !safeguardHit && isQuickRetryableUpstreamStatus(resp.StatusCode) {
+			return nil, &UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody}
 		}
 
 		// 429 错误时标记账号限流

@@ -25,7 +25,7 @@ func serveChatStreamReadFailover(t *testing.T, accountCount int, payload string,
 		requestBody: `{"model":"gpt-5.4","messages":[{"role":"user","content":"` +
 			strings.Repeat("a", 70*1024) + `"}],"stream":true}`,
 		respond: func(call int) (*http.Response, error) {
-			if call > 1 {
+			if call > 3 {
 				return preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerSuccess))), nil
 			}
 			pr, pw := io.Pipe()
@@ -46,7 +46,7 @@ func TestOpenAIChatStreamReadErrorBeforeOutputSwitchesAccount(t *testing.T) {
 			rec, upstream := serveChatStreamReadFailover(t, 2, preContentHandlerCreated, delay)
 
 			body := rec.Body.String()
-			require.Equal(t, 2, upstream.calls(), "body: %q", body)
+			require.Equal(t, 4, upstream.calls(), "body: %q", body)
 			require.Equal(t, delay > 0, strings.HasPrefix(body, ":\n\n"), "body: %q", body)
 			require.Contains(t, body, "answer from second account")
 			require.NotContains(t, body, `"error"`)
@@ -62,7 +62,7 @@ func TestOpenAIChatStreamReadErrorExhaustedKeepsStableCode(t *testing.T) {
 			rec, upstream := serveChatStreamReadFailover(t, 1, preContentHandlerCreated, delay)
 
 			body := rec.Body.String()
-			require.Equal(t, 1, upstream.calls(), "body: %q", body)
+			require.Equal(t, 3, upstream.calls(), "body: %q", body)
 			payload := body
 			if delay > 0 {
 				_, after, found := strings.Cut(body, "event: error\ndata: ")

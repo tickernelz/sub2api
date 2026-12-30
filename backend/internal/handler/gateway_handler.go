@@ -524,19 +524,23 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
 			if account.Platform == service.PlatformAntigravity {
-				result, err = h.antigravityGatewayService.ForwardGemini(
-					requestCtx,
-					c,
-					account,
-					reqModel,
-					"generateContent",
-					reqStream,
-					body,
-					hasBoundSession,
-					service.WithForwardGeminiSession(derefGroupID(apiKey.GroupID), sessionKey),
-				)
+				result, err = service.ForwardWithUpstreamQuickRetry(requestCtx, c, account, func(ctx context.Context) (*service.ForwardResult, error) {
+					return h.antigravityGatewayService.ForwardGemini(
+						ctx,
+						c,
+						account,
+						reqModel,
+						"generateContent",
+						reqStream,
+						body,
+						hasBoundSession,
+						service.WithForwardGeminiSession(derefGroupID(apiKey.GroupID), sessionKey),
+					)
+				})
 			} else {
-				result, err = h.geminiCompatService.Forward(requestCtx, c, account, body)
+				result, err = service.ForwardWithUpstreamQuickRetry(requestCtx, c, account, func(ctx context.Context) (*service.ForwardResult, error) {
+					return h.geminiCompatService.Forward(ctx, c, account, body)
+				})
 			}
 			if accountReleaseFunc != nil {
 				accountReleaseFunc()
@@ -1120,14 +1124,18 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
 			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
-				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, attemptBody, hasBoundSession)
+				result, err = service.ForwardWithUpstreamQuickRetry(requestCtx, c, account, func(ctx context.Context) (*service.ForwardResult, error) {
+					return h.antigravityGatewayService.Forward(ctx, c, account, attemptBody, hasBoundSession)
+				})
 			} else if canCrossFamilyDispatch && account.Platform == service.PlatformGemini {
 				// Gemini 账号经 Gemini 兼容链转换（与非池 gemini 分支同一实现）；generic
 				// Forward 只能发往 Anthropic 协议上游，会把 Google 凭据发错主机。
 				if h.geminiCompatService == nil {
 					err = errors.New("gemini compatibility service is not configured")
 				} else {
-					result, err = h.geminiCompatService.Forward(requestCtx, c, account, attemptBody)
+					result, err = service.ForwardWithUpstreamQuickRetry(requestCtx, c, account, func(ctx context.Context) (*service.ForwardResult, error) {
+						return h.geminiCompatService.Forward(ctx, c, account, attemptBody)
+					})
 				}
 			} else if canCrossFamilyDispatch && compositePoolAccountDelegatesToOpenAI(account) {
 				// 纯 OpenAI 族账号（无 Anthropic 协议能力）在池激活或跨组切入 composite 时委派 OpenAI 网关的
@@ -1135,15 +1143,26 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				// failover 错误信封都由该链完成，错误信封已是 Anthropic 风格，不再二次包装。
 				// promptCacheKey 传 ""（内部按 cache_control / metadata 会话种子兜底）；
 				// defaultMappedModel 与 OpenAI handler Messages 路径同源。
-				openAIResult, delegateErr := h.openAIGatewayService.ForwardAsAnthropic(
-					requestCtx, c, account, attemptBody, "",
-					strings.TrimSpace(resolveOpenAIMessagesDispatchMappedModel(c, schedAPIKey, reqModel)))
+				openAIResult, delegateErr := service.ForwardWithUpstreamQuickRetry(requestCtx, c, account, func(ctx context.Context) (*service.OpenAIForwardResult, error) {
+					return h.openAIGatewayService.ForwardAsAnthropic(ctx, c, account, attemptBody, "",
+						strings.TrimSpace(resolveOpenAIMessagesDispatchMappedModel(c, schedAPIKey, reqModel)))
+				})
 				delegated = true
 				delegatedResult = openAIResult
 				result = adaptOpenAIForwardResultToForwardResult(openAIResult)
 				err = delegateErr
 			} else {
-				result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
+				attemptModel, replay := attemptParsedReq.Model, false
+				result, err = service.ForwardWithUpstreamQuickRetry(requestCtx, c, account, func(ctx context.Context) (*service.ForwardResult, error) {
+					if replay {
+						if replaceErr := attemptParsedReq.ReplaceBody(attemptBody); replaceErr != nil {
+							return nil, replaceErr
+						}
+						attemptParsedReq.Model = attemptModel
+					}
+					replay = true
+					return h.gatewayService.Forward(ctx, c, account, attemptParsedReq)
+				})
 			}
 			nonStreamDrain.noteForward(account, result, err)
 

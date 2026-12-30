@@ -885,6 +885,7 @@ type UpstreamFailoverError struct {
 	// StreamReadErrorCode is the stable client code for an upstream stream that
 	// broke before any output. ClientMessage holds the matching sanitized text.
 	StreamReadErrorCode string
+	SkipQuickRetry      bool
 	// streamUsageLimitReached 标记流内 usage_limit_reached：账号未消耗同账号重试窗口
 	// 就直接切换，因此换号只受常规切换上限约束，不受 OAuth 429 的账号数上限约束。
 	streamUsageLimitReached bool
