@@ -234,7 +234,8 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 				finalErrorHandled = true
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
-			if attempt < maxAttempts {
+			if attempt < maxAttempts && resp.StatusCode != http.StatusTooManyRequests {
+				noteUpstreamQuickRetry(c, account)
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
 					upstreamReqID = resp.Header.Get("x-goog-request-id")

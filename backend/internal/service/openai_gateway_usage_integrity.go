@@ -79,5 +79,6 @@ func newGrokMissingUsageFailoverError(c *gin.Context, account *Account, upstream
 		StatusCode:      http.StatusBadGateway,
 		ResponseBody:    body,
 		ResponseHeaders: headers,
+		SkipQuickRetry:  true,
 	}
 }

@@ -205,10 +205,16 @@ func (s *OpenAIGatewayService) collectChatCompletionsStreamAsAnthropic(
 	}
 
 	if scan.Err != nil {
+		if retryErr := upstreamReadQuickRetryError(c, scan.Err); retryErr != nil {
+			return nil, retryErr
+		}
 		writeAnthropicError(c, http.StatusBadGateway, "api_error", "Upstream response stream was interrupted")
 		return result(), fmt.Errorf("stream usage incomplete: %w", scan.Err)
 	}
 	if !scan.SawDone && reply.finishReason() == "" {
+		if retryErr := upstreamReadQuickRetryError(c, ErrOpenAIUpstreamStreamTruncated); retryErr != nil {
+			return nil, retryErr
+		}
 		writeAnthropicError(c, http.StatusBadGateway, "api_error", "Upstream response stream ended before the reply finished")
 		return result(), fmt.Errorf("upstream stream ended without finish_reason or done sentinel")
 	}

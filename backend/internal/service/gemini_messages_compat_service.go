@@ -844,7 +844,8 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
 			retryAttempt := attempt - signatureRetryStage
-			if retryAttempt < maxAttempts {
+			if retryAttempt < maxAttempts && resp.StatusCode != http.StatusTooManyRequests {
+				noteUpstreamQuickRetry(c, account)
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
 					upstreamReqID = resp.Header.Get("x-goog-request-id")
@@ -1045,6 +1046,9 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		if useUpstreamStream {
 			collected, usageObj, err := collectGeminiSSE(s.cfg, resp.Body, true)
 			if err != nil {
+				if retryErr := upstreamReadQuickRetryError(c, err); retryErr != nil {
+					return nil, retryErr
+				}
 				return nil, s.writeClaudeError(c, http.StatusBadGateway, "upstream_error", "Failed to read upstream stream")
 			}
 			collectedBytes, _ := json.Marshal(collected)
@@ -1358,7 +1362,8 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			if resp.StatusCode == 429 {
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
-			if attempt < maxAttempts {
+			if attempt < maxAttempts && resp.StatusCode != http.StatusTooManyRequests {
+				noteUpstreamQuickRetry(c, account)
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
 					upstreamReqID = resp.Header.Get("x-goog-request-id")
@@ -1594,6 +1599,9 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				}
 			})
 			if err != nil {
+				if retryErr := upstreamReadQuickRetryError(c, err); retryErr != nil {
+					return nil, retryErr
+				}
 				return nil, s.writeGoogleError(c, http.StatusBadGateway, "Failed to read upstream stream")
 			}
 			s.finalizeGeminiSSESignal(c, account, false, requestID, best, stats.dataEvents > 0, stats.fallback)
@@ -2181,7 +2189,13 @@ type geminiStreamResult struct {
 func (s *GeminiMessagesCompatService) handleNonStreamingResponse(c *gin.Context, resp *http.Response, originalModel string, renderWithAntigravity bool) (*ClaudeUsage, error) {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
+		if retryErr := upstreamReadQuickRetryError(c, err); retryErr != nil {
+			return nil, retryErr
+		}
 		return nil, s.writeClaudeError(c, http.StatusBadGateway, "upstream_error", "Failed to read upstream response")
+	}
+	if retryErr := upstreamPayloadQuickRetryError(c, body); retryErr != nil {
+		return nil, retryErr
 	}
 
 	unwrappedBody, err := unwrapGeminiResponse(body)
@@ -2971,6 +2985,9 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
 	if err != nil {
 		return nil, err
+	}
+	if retryErr := upstreamPayloadQuickRetryError(c, respBody); retryErr != nil {
+		return nil, retryErr
 	}
 
 	if isOAuth {

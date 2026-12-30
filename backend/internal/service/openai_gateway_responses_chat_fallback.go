@@ -270,10 +270,16 @@ func (s *OpenAIGatewayService) collectChatCompletionsStreamAsResponses(
 	}
 
 	if scan.Err != nil {
+		if retryErr := upstreamReadQuickRetryError(c, scan.Err); retryErr != nil {
+			return nil, retryErr
+		}
 		writeOpenAIResponsesFallbackError(c, http.StatusBadGateway, "api_error", "Upstream response stream was interrupted")
 		return result(), fmt.Errorf("stream usage incomplete: %w", scan.Err)
 	}
 	if !scan.SawDone && state.FinishReason == "" {
+		if retryErr := upstreamReadQuickRetryError(c, ErrOpenAIUpstreamStreamTruncated); retryErr != nil {
+			return nil, retryErr
+		}
 		writeOpenAIResponsesFallbackError(c, http.StatusBadGateway, "api_error", "Upstream response stream ended before the reply finished")
 		return result(), fmt.Errorf("upstream stream ended without finish_reason or done sentinel")
 	}

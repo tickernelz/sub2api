@@ -173,6 +173,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 				if err := sleepWithContext(ctx, delay); err != nil {
 					return nil, err
 				}
+				noteUpstreamQuickRetry(c, account)
 				continue
 			}
 			break

@@ -690,6 +690,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				if err := sleepWithContext(ctx, delay); err != nil {
 					return nil, err
 				}
+				noteUpstreamQuickRetry(c, account)
 				continue
 			}
 			// 最后一次尝试也失败，跳出循环处理重试耗尽

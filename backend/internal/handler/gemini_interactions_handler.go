@@ -298,7 +298,12 @@ func (h *GatewayHandler) GeminiV1BetaInteractions(c *gin.Context) {
 		if fs.SwitchCount > 0 {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}
-		result, interactionID, err := h.geminiCompatService.ForwardInteractions(requestCtx, c, account, modelName, stream, body)
+		var interactionID string
+		result, err := service.ForwardWithUpstreamQuickRetry(requestCtx, c, account, func(ctx context.Context) (*service.ForwardResult, error) {
+			attemptResult, attemptInteractionID, attemptErr := h.geminiCompatService.ForwardInteractions(ctx, c, account, modelName, stream, body)
+			interactionID = attemptInteractionID
+			return attemptResult, attemptErr
+		})
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
 		}

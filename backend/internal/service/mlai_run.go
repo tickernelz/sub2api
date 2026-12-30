@@ -86,6 +86,12 @@ func (s *OpenAIGatewayService) startMLAIRunWithClient(ctx context.Context, clien
 			return result, nil
 		}
 		lastErr = err
+		if attempt < upstreamQuickRetryMax && ctx.Err() == nil && isMLAIStartQuickRetryable(err) {
+			if !waitUpstreamQuickRetry(ctx, attempt+1) {
+				return nil, ctx.Err()
+			}
+			continue
+		}
 		apiErr, retryable := mlai.IsStartUnavailable(err)
 		if !retryable || attempt >= len(mlaiStartBackoff) {
 			break
@@ -98,6 +104,14 @@ func (s *OpenAIGatewayService) startMLAIRunWithClient(ctx context.Context, clien
 		}
 	}
 	return nil, lastErr
+}
+
+func isMLAIStartQuickRetryable(err error) bool {
+	if _, startUnavailable := mlai.IsStartUnavailable(err); startUnavailable || mlai.IsDailyLimit(err) || mlai.IsSignInRequired(err) {
+		return false
+	}
+	status := mlai.StatusCode(err)
+	return isQuickRetryableUpstreamStatus(status) || (status == 0 && isOpenAIUpstreamConnectionResetError(err))
 }
 
 func (s *OpenAIGatewayService) startMLAIGatewayRun(ctx context.Context, account *Account, body []byte) (*mlai.StartResult, error) {
