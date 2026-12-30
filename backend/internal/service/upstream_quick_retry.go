@@ -112,6 +112,10 @@ func upstreamQuickRetriesRemaining(c *gin.Context, account *Account) int {
 	return upstreamQuickRetryMax - c.GetInt(upstreamQuickRetryCountKey(account))
 }
 
+func upstreamQuickRetrySpent(c *gin.Context, account *Account) bool {
+	return c != nil && account != nil && c.GetInt(upstreamQuickRetryCountKey(account)) >= upstreamQuickRetryMax
+}
+
 func noteUpstreamQuickRetry(c *gin.Context, account *Account) {
 	if c == nil || account == nil {
 		return

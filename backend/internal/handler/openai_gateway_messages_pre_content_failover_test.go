@@ -87,6 +87,7 @@ type preContentFailoverScenario struct {
 	requestBody    string
 	targetPlatform string
 	path           string
+	upstream       service.HTTPUpstream
 }
 
 type preContentFailoverAccountRepo struct {
@@ -128,6 +129,10 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 	groupID := int64(9101)
 	repo := &preContentFailoverAccountRepo{&grokCredentialHandlerRepo{accounts: sc.accounts, missingOnGet: map[int64]bool{}}}
 	upstream := &preContentFailoverUpstream{respond: sc.respond}
+	var httpUpstream service.HTTPUpstream = upstream
+	if sc.upstream != nil {
+		httpUpstream = sc.upstream
+	}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	cfg.Gateway.MaxAccountSwitches = 3
 	if sc.maxSwitches > 0 {
@@ -139,7 +144,7 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 	t.Cleanup(billingCache.Stop)
 	gateway := service.NewOpenAIGatewayService(
 		repo, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
-		service.NewBillingService(cfg, nil), nil, billingCache, upstream,
+		service.NewBillingService(cfg, nil), nil, billingCache, httpUpstream,
 		&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil,
 	)
 	cache := &concurrencyCacheMock{
@@ -170,6 +175,7 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 	})
 	router.POST("/v1/messages", h.Messages)
 	router.POST("/v1/chat/completions", h.ChatCompletions)
+	router.POST("/v1/responses", h.Responses)
 
 	rec := httptest.NewRecorder()
 	requestBody := sc.requestBody
