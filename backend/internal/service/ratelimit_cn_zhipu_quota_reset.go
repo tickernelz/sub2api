@@ -13,7 +13,7 @@ import (
 //
 //	已达到 5 小时的使用上限。您的限额将在 2026-01-22 17:57:30 重置。
 //	您已达到每周/每月使用上限，您的限额将在 2026-12-07 18:05:04 重置。
-var zhipuQuotaResetPattern = regexp.MustCompile(`将在\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s*重置`)
+var zhipuQuotaResetPattern = regexp.MustCompile(`(?:将在|(?i:resets? at))\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})`)
 
 // zhipuQuotaResetLocation 是智谱文案时间的时区：北京时间且不带偏移。
 // 用固定 +08:00 而非 Asia/Shanghai，避免依赖运行环境的 tzdata。
@@ -22,6 +22,8 @@ var zhipuQuotaResetLocation = time.FixedZone("UTC+8", 8*60*60)
 // zhipuQuotaResetMaxAhead 是可信重置时刻的上限（月度窗口 + 余量），
 // 超出视为异常文案，回退到快照冷却。
 const zhipuQuotaResetMaxAhead = 35 * 24 * time.Hour
+
+const zhipuQuotaResetGrace = time.Minute
 
 // parseZhipuQuotaResetTime 从智谱 429 响应（JSON error.message 或纯文本）中解析
 // 上游声明的额度重置时刻；仅返回 (now, now+zhipuQuotaResetMaxAhead] 内的时间。
@@ -35,7 +37,13 @@ func parseZhipuQuotaResetTime(responseBody []byte, now time.Time) *time.Time {
 		return nil
 	}
 	resetAt, err := time.ParseInLocation("2006-01-02 15:04:05", m[1]+" "+m[2], zhipuQuotaResetLocation)
-	if err != nil || !resetAt.After(now) || resetAt.Sub(now) > zhipuQuotaResetMaxAhead {
+	if err != nil {
+		return nil
+	}
+	if !resetAt.After(now) {
+		resetAt = resetAt.Add(zhipuQuotaResetGrace)
+	}
+	if !resetAt.After(now) || resetAt.Sub(now) > zhipuQuotaResetMaxAhead {
 		return nil
 	}
 	return &resetAt
