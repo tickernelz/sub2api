@@ -25,6 +25,8 @@ Every attempt reads the latest saved configuration. Editing, disabling or deleti
 
 Responses over WebSocket and other endpoints reject combo names. Active combos appear in `/v1/models` for keys that can use them.
 
+An OpenAI group serves `/v1/messages` only when **Allow /v1/messages dispatch** is on in its group settings. Otherwise its models are skipped for that API and the next model answers.
+
 ```bash
 curl https://your-host/v1/chat/completions \
   -H "Authorization: Bearer $API_KEY" \

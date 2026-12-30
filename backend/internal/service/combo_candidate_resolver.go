@@ -150,11 +150,18 @@ func comboGroupEndpoints(group *Group) []string {
 		CompositeRouteEndpointChatCompletions,
 		CompositeRouteEndpointResponses,
 	} {
-		if ComboEndpointSupportsTargetPlatform(group.Platform, endpoint) {
+		if ComboEndpointSupportsTargetPlatform(group.Platform, endpoint) && !comboMessagesDispatchDisabled(group, endpoint) {
 			endpoints = append(endpoints, endpoint)
 		}
 	}
 	return endpoints
+}
+
+func comboMessagesDispatchDisabled(group *Group, endpoint string) bool {
+	if group == nil || group.AllowMessagesDispatch || group.Platform != PlatformOpenAI {
+		return false
+	}
+	return endpoint == CompositeRouteEndpointMessages || endpoint == CompositeRouteEndpointCountTokens
 }
 
 func comboEffortLevelsByEndpoint(platform, model string) map[string][]string {
