@@ -62,21 +62,31 @@ type reasoningReplayRoute struct {
 }
 
 func reasoningReplayRoutes() []reasoningReplayRoute {
-	custom := preContentAccounts(1)[0]
-	custom.Extra = map[string]any{"openai_responses_supported": false}
-	responses := preContentAccounts(1)[0]
-	responses.Extra = map[string]any{"openai_responses_supported": true}
+	return reasoningReplayRoutesWithAccounts(1)
+}
+
+func reasoningAccounts(count int, responsesSupported bool) []service.Account {
+	accounts := preContentAccounts(count)
+	for i := range accounts {
+		accounts[i].Extra = map[string]any{"openai_responses_supported": responsesSupported}
+	}
+	return accounts
+}
+
+func reasoningReplayRoutesWithAccounts(count int) []reasoningReplayRoute {
+	custom := reasoningAccounts(count, false)
+	responses := reasoningAccounts(count, true)
 	const sse = "text/event-stream"
 	const chat = `{"model":"gpt-5.4","messages":[{"role":"user","content":"hello"}],"stream":true}`
 	chatHandler := func(h *GatewayHandler) gin.HandlerFunc { return h.ChatCompletions }
 	return []reasoningReplayRoute{
-		{quickRetryOpenAIRoute("chat raw custom base url", "/v1/chat/completions", chat, sse, reasoningDoneChat, custom), reasoningCutChat, reasoningTextChat, reasoningToolChat},
-		{quickRetryOpenAIRoute("messages through chat upstream", "/v1/messages", `{"model":"gpt-5.4","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":true}`, sse, reasoningDoneChat, custom), reasoningCutChat, reasoningTextChat, reasoningToolChat},
-		{quickRetryOpenAIRoute("responses through chat upstream", "/v1/responses", `{"model":"gpt-5.4","input":"hello","stream":true}`, sse, reasoningDoneChat, custom), reasoningCutChat, reasoningTextChat, reasoningToolChat},
-		{quickRetryOpenAIRoute("chat through responses upstream", "/v1/chat/completions", chat, sse, reasoningDoneResponses, responses), reasoningCutResponses, reasoningTextResponses, reasoningToolResponses},
-		{quickRetryGatewayRoute("chat through anthropic upstream", service.PlatformAnthropic, "/v1/chat/completions", "/v1/chat/completions",
+		{quickRetryOpenAIRoute("chat raw custom base url", "/v1/chat/completions", chat, sse, reasoningDoneChat, custom...), reasoningCutChat, reasoningTextChat, reasoningToolChat},
+		{quickRetryOpenAIRoute("messages through chat upstream", "/v1/messages", `{"model":"gpt-5.4","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":true}`, sse, reasoningDoneChat, custom...), reasoningCutChat, reasoningTextChat, reasoningToolChat},
+		{quickRetryOpenAIRoute("responses through chat upstream", "/v1/responses", `{"model":"gpt-5.4","input":"hello","stream":true}`, sse, reasoningDoneChat, custom...), reasoningCutChat, reasoningTextChat, reasoningToolChat},
+		{quickRetryOpenAIRoute("chat through responses upstream", "/v1/chat/completions", chat, sse, reasoningDoneResponses, responses...), reasoningCutResponses, reasoningTextResponses, reasoningToolResponses},
+		{quickRetryGatewayRouteWithAccounts(count, "chat through anthropic upstream", service.PlatformAnthropic, "/v1/chat/completions", "/v1/chat/completions",
 			`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hello"}],"stream":true}`, reasoningDoneAnthropic, chatHandler), reasoningCutAnthropic, reasoningTextAnthropic, reasoningToolAnthropic},
-		{quickRetryGatewayRoute("chat through gemini upstream", service.PlatformGemini, "/v1/chat/completions", "/v1/chat/completions",
+		{quickRetryGatewayRouteWithAccounts(count, "chat through gemini upstream", service.PlatformGemini, "/v1/chat/completions", "/v1/chat/completions",
 			`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hello"}],"stream":true}`, reasoningDoneGemini, chatHandler), reasoningCutGemini, reasoningTextGemini, reasoningToolGemini},
 	}
 }

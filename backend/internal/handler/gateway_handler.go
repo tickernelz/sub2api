@@ -1123,7 +1123,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			canCrossFamilyDispatch := compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey)
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
-			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
+			delegatesToOpenAI := canCrossFamilyDispatch && compositePoolAccountDelegatesToOpenAI(account)
+			if refused := service.RefuseUnresumableUpstream(c); refused != nil && !delegatesToOpenAI {
+				err = refused
+			} else if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 				result, err = service.ForwardWithUpstreamQuickRetry(requestCtx, c, account, func(ctx context.Context) (*service.ForwardResult, error) {
 					return h.antigravityGatewayService.Forward(ctx, c, account, attemptBody, hasBoundSession)
 				})
@@ -1137,7 +1140,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						return h.geminiCompatService.Forward(ctx, c, account, attemptBody)
 					})
 				}
-			} else if canCrossFamilyDispatch && compositePoolAccountDelegatesToOpenAI(account) {
+			} else if delegatesToOpenAI {
 				// 纯 OpenAI 族账号（无 Anthropic 协议能力）在池激活或跨组切入 composite 时委派 OpenAI 网关的
 				// /v1/messages 兼容链：Anthropic → Responses/CC 协议转换、响应写回与
 				// failover 错误信封都由该链完成，错误信封已是 Anthropic 风格，不再二次包装。
@@ -1340,9 +1343,12 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				var failoverErr *service.UpstreamFailoverError
 				if errors.As(err, &failoverErr) {
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
-					if c.Writer.Size() != writerSizeBeforeForward {
+					if c.Writer.Size() != writerSizeBeforeForward && !service.UpstreamOutputReplayable(c) {
 						h.handleFailoverExhausted(c, failoverErr, account.Platform, true)
 						return
+					}
+					if c.Writer.Written() {
+						streamStarted = true
 					}
 					action := fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, account.GetPoolModeRetryCount(), failoverErr)
 					switch action {

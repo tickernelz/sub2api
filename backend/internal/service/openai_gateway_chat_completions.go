@@ -124,6 +124,9 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	restrictionResult := s.detectCodexClientRestriction(c, account, body)
 	logCodexCLIOnlyDetection(ctx, c, account, getAPIKeyIDFromContext(c), restrictionResult, body)
 	if restrictionResult.Enabled && !restrictionResult.Matched {
+		if err := RefuseUnresumableUpstream(c); err != nil {
+			return nil, err
+		}
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		c.JSON(http.StatusForbidden, gin.H{
 			"error": gin.H{
@@ -170,6 +173,9 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	switch s.resolveUpstreamProtocolFor(ctx, account, inbound, routingModel) {
 	case APIProtocolAnthropic:
 		if convertResponsesShape {
+			if err := RefuseUnresumableUpstream(c); err != nil {
+				return nil, err
+			}
 			return s.forwardResponsesViaNativeAnthropic(ctx, c, account, body, "")
 		}
 		// CC 入站经 CC→Responses→Anthropic 转换链直通供应商原生 Anthropic 端点。

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
@@ -16,7 +17,7 @@ type upstreamReplayableOutput struct {
 	state any
 }
 
-// markUpstreamOutputReplayable lets a quick retry continue the current response from state: the client holds nothing but unsigned reasoning.
+// markUpstreamOutputReplayable lets the next attempt continue the current response from state: the client holds nothing but unsigned reasoning.
 func markUpstreamOutputReplayable(c *gin.Context, state any) {
 	c.Set(upstreamReplayableOutputKey, upstreamReplayableOutput{size: OpenAICompactKeepaliveAdjustedWrittenSize(c), state: state})
 }
@@ -31,6 +32,31 @@ func replayableUpstreamOutput(c *gin.Context) (upstreamReplayableOutput, bool) {
 func UpstreamOutputReplayable(c *gin.Context) bool {
 	_, ok := replayableUpstreamOutput(c)
 	return ok
+}
+
+// KeepUpstreamOutputReplayable accounts for heartbeat bytes written between two attempts.
+func KeepUpstreamOutputReplayable(c *gin.Context, written int) {
+	value, _ := c.Get(upstreamReplayableOutputKey)
+	output, ok := value.(upstreamReplayableOutput)
+	if ok && output.size+written == OpenAICompactKeepaliveAdjustedWrittenSize(c) {
+		markUpstreamOutputReplayable(c, output.state)
+	}
+}
+
+// RefuseUnresumableUpstream skips an account whose upstream protocol cannot continue the reasoning the client already holds.
+func RefuseUnresumableUpstream(c *gin.Context) error {
+	if !UpstreamOutputReplayable(c) {
+		return nil
+	}
+	return &UpstreamFailoverError{StatusCode: http.StatusBadGateway, Stage: GatewayFailureStageRequestCompatibility}
+}
+
+// resumedChatOutput returns what a Chat Completions reply must keep from the interrupted attempt, whichever upstream protocol served it.
+func resumedChatOutput(c *gin.Context) (rawChatResume, bool) {
+	if converted, ok := resumedUpstreamOutput[*apicompat.ResponsesEventToChatState](c); ok {
+		return rawChatResume{id: converted.ID, created: converted.Created}, true
+	}
+	return resumedUpstreamOutput[rawChatResume](c)
 }
 
 // resumedUpstreamOutput returns the state left by the attempt whose response the current attempt continues.
@@ -54,10 +80,12 @@ type chatStreamReplay struct {
 
 func newChatStreamReplay(c *gin.Context, state *apicompat.ResponsesEventToChatState) *chatStreamReplay {
 	replay := &chatStreamReplay{c: c, state: state, reasoningOnly: true}
-	if prior, ok := resumedUpstreamOutput[*apicompat.ResponsesEventToChatState](c); ok {
-		replay.id = prior.ID
-		state.Created = prior.Created
-		state.SentRole = prior.SentRole
+	if prior, ok := resumedChatOutput(c); ok {
+		replay.id = prior.id
+		if prior.created != 0 {
+			state.Created = prior.created
+		}
+		state.SentRole = true
 	}
 	return replay
 }
@@ -125,6 +153,7 @@ func chatChunkReasoningOnly(chunk *apicompat.ChatCompletionsChunk) bool {
 // rawChatResume carries what a replayed raw Chat Completions stream must keep from the interrupted one.
 type rawChatResume struct {
 	id           string
+	created      int64
 	firstTokenMs *int
 }
 

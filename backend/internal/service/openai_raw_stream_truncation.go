@@ -187,8 +187,7 @@ func retryRawChatStream(ctx context.Context, c *gin.Context, account *Account, b
 		}
 		if !errors.As(err, &reset) {
 			var failover *UpstreamFailoverError
-			if attempt > initial+1 && errors.As(err, &failover) && !UpstreamOutputReplayable(c) {
-				failover.NextAccountAction = NextAccountStop
+			if attempt > initial+1 && errors.As(err, &failover) {
 				failover.RetryableOnSameAccount = false
 			}
 			return result, err
@@ -199,9 +198,14 @@ func retryRawChatStream(ctx context.Context, c *gin.Context, account *Account, b
 		if err := c.Request.Context().Err(); err != nil {
 			return nil, err
 		}
-		if attempt >= maxAttempts || IsResponseCommitted(c) || rawChatHasHostedTools(body) {
+		if IsResponseCommitted(c) || rawChatHasHostedTools(body) {
 			recordOpenAIRawStreamTruncation(c, account, reset.requestID, reset.cause, "http_error")
 			return nil, newOpenAIUpstreamStreamReadError(reset.cause)
+		}
+		if attempt >= maxAttempts {
+			failover := newOpenAIRawStreamTruncatedFailoverError(c, account, reset.requestID, reset.cause)
+			failover.StreamReadErrorCode, failover.ClientMessage = classifyOpenAIUpstreamStreamReadError(reset.cause)
+			return nil, failover
 		}
 		noteUpstreamQuickRetry(c, account)
 		beginUpstreamResponseModelObservation(c)
@@ -218,6 +222,13 @@ func rawChatHasHostedTools(body []byte) bool {
 		}
 	}
 	return false
+}
+
+// rawChatLineIncomplete reports a data line that a dropped connection may have cut short; it is only forwarded once another line follows.
+func rawChatLineIncomplete(line string) bool {
+	payload, ok := extractOpenAISSEDataLine(line)
+	payload = strings.TrimSpace(payload)
+	return ok && payload != "" && payload != "[DONE]" && !strings.HasSuffix(payload, "}")
 }
 
 type rawChatLineKind int
