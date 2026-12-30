@@ -212,6 +212,7 @@ func TestForwardAsAnthropic_ForceChatCompletionsNonStreamingCollectsStreamedUpst
 	require.Equal(t, 9, result.Usage.InputTokens)
 	require.Equal(t, 4, result.Usage.OutputTokens)
 	require.False(t, result.Stream)
+	require.True(t, result.ImageCountUnmeasured)
 }
 
 func TestForwardAsAnthropic_ForceChatCompletionsNonStreamingRejectsTruncatedStream(t *testing.T) {

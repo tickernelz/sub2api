@@ -5,8 +5,12 @@ package service
 import (
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -20,18 +24,18 @@ func TestHeartbeatsKeepReasoningReplayable(t *testing.T) {
 		require.NoError(t, err)
 		return n
 	}
-	KeepUpstreamOutputReplayable(c, write(":\n\n"))
+	RecordOpenAIStreamKeepaliveBytes(c, write(":\n\n"))
 	require.False(t, UpstreamOutputReplayable(c))
 
 	write("reasoning")
 	markUpstreamOutputReplayable(c, rawChatResume{id: "first"})
-	KeepUpstreamOutputReplayable(c, write(":\n\n"))
+	RecordOpenAIStreamKeepaliveBytes(c, write(":\n\n"))
 	resume, ok := resumedChatOutput(c)
 	require.True(t, ok)
 	require.Equal(t, "first", resume.id)
 
 	write("answer")
-	KeepUpstreamOutputReplayable(c, write(":\n\n"))
+	RecordOpenAIStreamKeepaliveBytes(c, write(":\n\n"))
 	require.False(t, UpstreamOutputReplayable(c))
 }
 
@@ -68,6 +72,32 @@ func TestUpstreamReadFailureOffersTheNextAccount(t *testing.T) {
 			idle := tc.cause == errAnthropicNativeStreamIdle
 			require.Equal(t, idle, failover.SkipQuickRetry)
 			require.Equal(t, idle, errors.Is(err, errAnthropicNativeStreamIdle))
+		})
+	}
+}
+
+func TestConvertedChatStopsReplayingOnceSignedThinkingIsSent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	turn := thinkingToolTurnSSE()
+	for name, tc := range map[string]struct {
+		cutBefore  string
+		replayable bool
+	}{
+		"cut inside the thinking block":   {`data: {"type":"content_block_stop","index":0}`, true},
+		"cut after the signed block ends": {`data: {"type":"content_block_start","index":1`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			setUpstreamQuickRetryAvailable(c, true)
+			sent, _, found := strings.Cut(turn, tc.cutBefore)
+			require.True(t, found)
+			resp := &http.Response{Header: http.Header{}, Body: io.NopCloser(io.MultiReader(strings.NewReader(sent), iotest.ErrReader(io.ErrUnexpectedEOF)))}
+			_, err := (&GatewayService{}).handleCCStreamingFromAnthropic(resp, c, "claude-opus-5-5", "claude-opus-5-5", nil, time.Now())
+			require.Error(t, err)
+			var failover *UpstreamFailoverError
+			require.Equal(t, tc.replayable, errors.As(err, &failover))
+			require.Equal(t, tc.replayable, UpstreamOutputReplayable(c))
 		})
 	}
 }
