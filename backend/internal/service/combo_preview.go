@@ -18,6 +18,7 @@ type ComboPreviewRow struct {
 	SkipReason        string     `json:"skip_reason,omitempty"`
 	ReadyAccounts     int        `json:"ready_accounts"`
 	TotalAccounts     int        `json:"total_accounts"`
+	ExcludedAccounts  int        `json:"excluded_accounts"`
 	SupportsVision    bool       `json:"supports_vision"`
 	VisionKnown       bool       `json:"vision_known"`
 	SupportsVideoRead bool       `json:"supports_video_read"`
@@ -71,6 +72,7 @@ func buildComboPreview(combo *ComboModel, req ComboRequest, candidates map[Combo
 			State:             ComboPreviewStateSkipped,
 			ReadyAccounts:     candidate.ReadyAccounts,
 			TotalAccounts:     candidate.TotalAccounts,
+			ExcludedAccounts:  candidate.ExcludedAccounts,
 			SupportsVision:    candidate.SupportsVision,
 			VisionKnown:       candidate.VisionKnown,
 			SupportsVideoRead: len(candidate.VideoEndpoints) > 0,

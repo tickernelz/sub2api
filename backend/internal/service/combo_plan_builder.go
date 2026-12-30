@@ -131,7 +131,7 @@ func (b *ComboPlanBuilder) buildCandidates(ctx context.Context, combo *ComboMode
 		return nil, err
 	}
 	for key, candidate := range candidates {
-		if until, resting := b.service.ComboRestUntil(ctx, candidate.Target.GroupID, candidate.Target.ModelID); resting {
+		if until, resting := b.service.ComboRestUntil(ctx, candidate.Target); resting {
 			candidate.RestingUntil = until
 			candidates[key] = candidate
 		}

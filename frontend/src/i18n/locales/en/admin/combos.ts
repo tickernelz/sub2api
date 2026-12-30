@@ -82,6 +82,15 @@ export default {
       effortCustomHint: 'Only the checked levels are sent. Leave all unchecked if the model has no effort setting.',
       effortAutoHint: 'Follows the matched model.'
     },
+    accounts: {
+      allUsed: 'Accounts: all are used',
+      someExcluded: 'Accounts: {count} excluded',
+      excluded: '{count} excluded',
+      legend: 'Accounts used for {model}',
+      hint: 'Uncheck an account to keep this combo from using it for this model. At least one must stay checked. Accounts added to the group later are used automatically.',
+      noneLeft: 'Check at least one account.',
+      loadFailed: 'Could not load the accounts'
+    },
     editor: {
       createTitle: 'Create combo',
       editTitle: 'Edit combo',
@@ -194,7 +203,8 @@ export default {
       COMBO_ALIAS_EXISTS: 'Another combo already uses this model ID.',
       COMBO_ALIAS_RESERVED: 'This model ID is already used by an existing model.',
       COMBO_REVISION_CONFLICT: 'Someone else changed this combo. Refresh and try again.',
-      COMBO_INVALID: 'The combo cannot be used like this. Check that at least one model has a ready account.'
+      COMBO_INVALID: 'The combo cannot be used like this. Check that at least one model has a ready account.',
+      COMBO_ACCOUNTS_ALL_EXCLUDED: 'Every account for {model} is excluded. Leave at least one account checked.'
     },
     diagnostics: {
       title: 'Performance: {name}',

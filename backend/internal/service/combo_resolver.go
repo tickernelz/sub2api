@@ -61,6 +61,7 @@ type ComboTargetCandidate struct {
 	ReadyAccounts          int
 	ReadyAccountIDs        []int64
 	TotalAccounts          int
+	ExcludedAccounts       int
 	Endpoints              []string
 	SupportsVision         bool
 	VisionKnown            bool

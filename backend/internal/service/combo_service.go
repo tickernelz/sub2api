@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -177,6 +178,7 @@ func (s *ComboService) SetStatus(ctx context.Context, id int64, status string, e
 		if err != nil {
 			return nil, err
 		}
+		combo.Status = normalized
 		if err := s.ensureActivatable(ctx, combo); err != nil {
 			return nil, err
 		}
@@ -223,7 +225,11 @@ func (s *ComboService) countComboTargetAccounts(ctx context.Context, candidates 
 			accountsByGroup[groupID] = accounts
 		}
 		for i := range accounts {
-			if comboAccountServesModel(candidate.Group, &accounts[i], candidate.Target.ModelID) {
+			switch {
+			case !comboAccountServesModel(candidate.Group, &accounts[i], candidate.Target.ModelID):
+			case candidate.Target.excludesAccount(accounts[i].ID):
+				candidate.ExcludedAccounts++
+			default:
 				candidate.TotalAccounts++
 			}
 		}
@@ -241,10 +247,29 @@ func (s *ComboService) validateTargets(ctx context.Context, combo *ComboModel) e
 		if _, err := s.groupRepo.GetByID(ctx, target.GroupID); err != nil {
 			return ErrComboInvalid.WithCause(err).WithMetadata(map[string]string{"group_id": strconv.FormatInt(target.GroupID, 10)})
 		}
+		if err := s.validateExclusions(ctx, target); err != nil {
+			return err
+		}
 	}
 	for _, groupID := range combo.AccessGroupIDs {
 		if _, err := s.groupRepo.GetByID(ctx, groupID); err != nil {
 			return ErrComboInvalid.WithCause(err).WithMetadata(map[string]string{"access_group_id": strconv.FormatInt(groupID, 10)})
+		}
+	}
+	return nil
+}
+
+func (s *ComboService) validateExclusions(ctx context.Context, target ComboTarget) error {
+	if len(target.ExcludedAccountIDs) == 0 {
+		return nil
+	}
+	models, err := s.GroupModels(ctx, target.GroupID, target.ModelID)
+	if err != nil {
+		return err
+	}
+	for _, model := range models {
+		if !slices.ContainsFunc(model.Accounts, func(account ComboModelAccount) bool { return !target.excludesAccount(account.ID) }) {
+			return ErrComboNoAccountLeft.WithMetadata(map[string]string{"model": target.ModelID})
 		}
 	}
 	return nil
@@ -255,9 +280,10 @@ func (s *ComboService) ensureActivatable(ctx context.Context, combo *ComboModel)
 	if err != nil {
 		return err
 	}
-	plan := ResolveComboPlan(combo, ComboRequest{Endpoint: CompositeRouteEndpointMessages}, candidates, s.now())
-	if len(plan.Entries) == 0 {
-		return ErrComboInvalid.WithMetadata(map[string]string{"reason": "no target has a ready account"})
+	for _, endpoint := range []string{CompositeRouteEndpointMessages, CompositeRouteEndpointChatCompletions, CompositeRouteEndpointResponses} {
+		if plan := ResolveComboPlan(combo, ComboRequest{Endpoint: endpoint}, candidates, s.now()); len(plan.Entries) > 0 {
+			return nil
+		}
 	}
-	return nil
+	return ErrComboInvalid.WithMetadata(map[string]string{"reason": "no target has a ready account"})
 }

@@ -6,13 +6,15 @@ Open **Combo Intelligence** in the admin menu to create one.
 
 When you add a model, the list shows which accounts in the group serve it, and `account → upstream model` when an account maps the name to another one. Accounts that are paused, limited or cooling down are marked. Search works with model, account and upstream names. Models no account can serve are left out; a typed name is checked the same way.
 
+To keep a combo from using some accounts of a group, open **Accounts** on the model row and uncheck them. The choice belongs to that model in that combo: the accounts still serve other combos and direct requests. At least one account must stay checked, and accounts added to the group later are used automatically.
+
 ## How a request is routed
 
 1. The first model that is ready, allowed and able to read the request is used. Any eligible account in its group can serve it.
 2. A temporary failure is retried on the same model, up to three attempts in total, with another account when one is free.
 3. Rate limits and credential failures move to another account, then to the next model.
 4. Timeouts, refused requests and failures that took longer than five seconds go straight to the next model.
-5. A model that fails three times in a row rests for 60 seconds. When every model is resting, they are still tried in order.
+5. A model that fails three times in a row rests for 60 seconds. When every model is resting, they are still tried in order. Combos that exclude different accounts rest separately.
 6. The client sees an error only after every model has failed, or when part of the answer was already sent.
 
 Every attempt reads the latest saved configuration. Editing, disabling or deleting a combo never cuts off an attempt that is already running.

@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,11 +33,12 @@ const (
 )
 
 var (
-	ErrComboNotFound  = infraerrors.NotFound("COMBO_NOT_FOUND", "combo not found")
-	ErrComboExists    = infraerrors.Conflict("COMBO_ALIAS_EXISTS", "combo alias already exists")
-	ErrComboConflict  = infraerrors.Conflict("COMBO_REVISION_CONFLICT", "combo was changed by another admin")
-	ErrComboInvalid   = infraerrors.BadRequest("COMBO_INVALID", "combo configuration is invalid")
-	ErrComboAliasBusy = infraerrors.Conflict("COMBO_ALIAS_RESERVED", "combo alias collides with an existing model alias")
+	ErrComboNotFound      = infraerrors.NotFound("COMBO_NOT_FOUND", "combo not found")
+	ErrComboExists        = infraerrors.Conflict("COMBO_ALIAS_EXISTS", "combo alias already exists")
+	ErrComboConflict      = infraerrors.Conflict("COMBO_REVISION_CONFLICT", "combo was changed by another admin")
+	ErrComboInvalid       = infraerrors.BadRequest("COMBO_INVALID", "combo configuration is invalid")
+	ErrComboNoAccountLeft = infraerrors.BadRequest("COMBO_ACCOUNTS_ALL_EXCLUDED", "every account of a combo model is excluded")
+	ErrComboAliasBusy     = infraerrors.Conflict("COMBO_ALIAS_RESERVED", "combo alias collides with an existing model alias")
 )
 
 var comboKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,99}$`)
@@ -61,9 +63,10 @@ type ComboTarget struct {
 	// RegistryModel is the registry model picked by hand; empty matches automatically.
 	RegistryModel string `json:"registry_model"`
 	// EffortLevels lists the levels set by hand; nil detects them.
-	EffortLevels []string  `json:"effort_levels"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	EffortLevels       []string  `json:"effort_levels"`
+	ExcludedAccountIDs []int64   `json:"excluded_account_ids"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 type ComboModel struct {
@@ -222,6 +225,8 @@ func ValidateComboModel(combo *ComboModel) error {
 			}
 			target.EffortLevels = orderedEffortLevels(target.EffortLevels)
 		}
+		target.ExcludedAccountIDs = uniqueComboIDs(target.ExcludedAccountIDs)
+		slices.Sort(target.ExcludedAccountIDs)
 		if strings.EqualFold(target.ModelID, combo.ComboKey) {
 			return fmt.Errorf("%w: target %d references the combo alias itself", ErrComboInvalid, i+1)
 		}
@@ -231,14 +236,14 @@ func ValidateComboModel(combo *ComboModel) error {
 		}
 		seenPair[pair] = struct{}{}
 	}
-	combo.AccessGroupIDs = uniqueComboGroupIDs(combo.AccessGroupIDs)
+	combo.AccessGroupIDs = uniqueComboIDs(combo.AccessGroupIDs)
 	if !combo.ScopeAllGroups && len(combo.AccessGroupIDs) == 0 {
 		return fmt.Errorf("%w: scope requires at least one access group or all groups", ErrComboInvalid)
 	}
 	return nil
 }
 
-func uniqueComboGroupIDs(ids []int64) []int64 {
+func uniqueComboIDs(ids []int64) []int64 {
 	seen := make(map[int64]struct{}, len(ids))
 	out := make([]int64, 0, len(ids))
 	for _, id := range ids {
@@ -280,6 +285,10 @@ func (combo *ComboModel) TargetByGroupModel(groupID int64, modelID string) (Comb
 		}
 	}
 	return ComboTarget{}, false
+}
+
+func (t ComboTarget) excludesAccount(accountID int64) bool {
+	return slices.Contains(t.ExcludedAccountIDs, accountID)
 }
 
 func (combo *ComboModel) Active() bool {

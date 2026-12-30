@@ -58,24 +58,28 @@ func (s *ComboService) ComboAttemptBudget() (attempts int, retryWindow time.Dura
 	return attempts, retryWindow, rest
 }
 
-func ComboRestKey(groupID int64, modelID string) string {
-	return strconv.FormatInt(groupID, 10) + "|" + strings.ToLower(strings.TrimSpace(modelID))
+func ComboRestKey(target ComboTarget) string {
+	key := strconv.FormatInt(target.GroupID, 10) + "|" + strings.ToLower(strings.TrimSpace(target.ModelID))
+	for _, accountID := range target.ExcludedAccountIDs {
+		key += "|-" + strconv.FormatInt(accountID, 10)
+	}
+	return key
 }
 
-func comboRestStateKey(groupID int64, modelID string) string {
-	return comboStatePrefix + ":rest:" + ComboRestKey(groupID, modelID)
+func comboRestStateKey(target ComboTarget) string {
+	return comboStatePrefix + ":rest:" + ComboRestKey(target)
 }
 
-func comboFailuresStateKey(groupID int64, modelID string) string {
-	return comboStatePrefix + ":failures:" + ComboRestKey(groupID, modelID)
+func comboFailuresStateKey(target ComboTarget) string {
+	return comboStatePrefix + ":failures:" + ComboRestKey(target)
 }
 
-func (s *ComboService) ComboRestUntil(ctx context.Context, groupID int64, modelID string) (time.Time, bool) {
+func (s *ComboService) ComboRestUntil(ctx context.Context, target ComboTarget) (time.Time, bool) {
 	store := s.stateStoreOrDefault()
 	if store == nil {
 		return time.Time{}, false
 	}
-	raw, ok, err := store.Load(ctx, comboRestStateKey(groupID, modelID))
+	raw, ok, err := store.Load(ctx, comboRestStateKey(target))
 	if err != nil || !ok {
 		return time.Time{}, false
 	}
@@ -90,7 +94,7 @@ func (s *ComboService) ComboRestUntil(ctx context.Context, groupID int64, modelI
 	return until, true
 }
 
-func (s *ComboService) MarkComboTargetResting(ctx context.Context, groupID int64, modelID string, until time.Time) {
+func (s *ComboService) MarkComboTargetResting(ctx context.Context, target ComboTarget, until time.Time) {
 	store := s.stateStoreOrDefault()
 	if store == nil || until.IsZero() {
 		return
@@ -99,25 +103,25 @@ func (s *ComboService) MarkComboTargetResting(ctx context.Context, groupID int64
 	if ttl <= 0 {
 		return
 	}
-	if err := store.Save(ctx, comboRestStateKey(groupID, modelID), strconv.FormatInt(until.Unix(), 10), ttl); err == nil {
-		_ = store.Delete(ctx, comboFailuresStateKey(groupID, modelID))
+	if err := store.Save(ctx, comboRestStateKey(target), strconv.FormatInt(until.Unix(), 10), ttl); err == nil {
+		_ = store.Delete(ctx, comboFailuresStateKey(target))
 	}
 }
 
-func (s *ComboService) RecordComboTargetSuccess(ctx context.Context, groupID int64, modelID string) {
+func (s *ComboService) RecordComboTargetSuccess(ctx context.Context, target ComboTarget) {
 	store := s.stateStoreOrDefault()
 	if store == nil {
 		return
 	}
-	_ = store.Delete(ctx, comboFailuresStateKey(groupID, modelID))
+	_ = store.Delete(ctx, comboFailuresStateKey(target))
 }
 
-func (s *ComboService) RecordComboTargetFailure(ctx context.Context, groupID int64, modelID string) int {
+func (s *ComboService) RecordComboTargetFailure(ctx context.Context, target ComboTarget) int {
 	store := s.stateStoreOrDefault()
 	if store == nil {
 		return 0
 	}
-	key := comboFailuresStateKey(groupID, modelID)
+	key := comboFailuresStateKey(target)
 	count := 0
 	if raw, ok, err := store.Load(ctx, key); err == nil && ok {
 		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(raw)); parseErr == nil && parsed > 0 {
@@ -132,11 +136,11 @@ func (s *ComboService) RecordComboTargetFailure(ctx context.Context, groupID int
 	return count
 }
 
-func (s *ComboService) ApplyComboTargetFailure(ctx context.Context, groupID int64, modelID string) (restUntil time.Time, rested bool) {
+func (s *ComboService) ApplyComboTargetFailure(ctx context.Context, target ComboTarget) (restUntil time.Time, rested bool) {
 	if s == nil {
 		return time.Time{}, false
 	}
-	count := s.RecordComboTargetFailure(ctx, groupID, modelID)
+	count := s.RecordComboTargetFailure(ctx, target)
 	attempts, _, restWindow := s.ComboAttemptBudget()
 	if attempts <= 0 {
 		attempts = 3
@@ -145,7 +149,7 @@ func (s *ComboService) ApplyComboTargetFailure(ctx context.Context, groupID int6
 		return time.Time{}, false
 	}
 	until := s.nowTime().Add(restWindow)
-	s.MarkComboTargetResting(ctx, groupID, modelID, until)
+	s.MarkComboTargetResting(ctx, target, until)
 	return until, true
 }
 

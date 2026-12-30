@@ -198,24 +198,24 @@ func TestComboRetryPolicyRestAfterThreeConsecutiveFailures(t *testing.T) {
 	svc.nowFn = func() time.Time { return now }
 	ctx := context.Background()
 
-	until, rested := svc.ApplyComboTargetFailure(ctx, 101, "model-a")
+	until, rested := svc.ApplyComboTargetFailure(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"})
 	require.False(t, rested)
 	require.True(t, until.IsZero())
 
-	until, rested = svc.ApplyComboTargetFailure(ctx, 101, "model-a")
+	until, rested = svc.ApplyComboTargetFailure(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"})
 	require.False(t, rested)
 	require.True(t, until.IsZero())
 
-	until, rested = svc.ApplyComboTargetFailure(ctx, 101, "model-a")
+	until, rested = svc.ApplyComboTargetFailure(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"})
 	require.True(t, rested)
 	require.Equal(t, now.Add(60*time.Second), until)
 
-	restUntil, resting := svc.ComboRestUntil(ctx, 101, "model-a")
+	restUntil, resting := svc.ComboRestUntil(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"})
 	require.True(t, resting)
 	require.Equal(t, until, restUntil)
 
-	svc.RecordComboTargetSuccess(ctx, 101, "model-a")
-	_, resting = svc.ComboRestUntil(ctx, 101, "model-a")
+	svc.RecordComboTargetSuccess(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"})
+	_, resting = svc.ComboRestUntil(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"})
 	require.True(t, resting)
 }
 
@@ -225,12 +225,12 @@ func TestComboRestExpiresAfterWindow(t *testing.T) {
 	svc.nowFn = func() time.Time { return now }
 	ctx := context.Background()
 
-	svc.MarkComboTargetResting(ctx, 101, "model-a", now.Add(60*time.Second))
-	_, resting := svc.ComboRestUntil(ctx, 101, "model-a")
+	svc.MarkComboTargetResting(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"}, now.Add(60*time.Second))
+	_, resting := svc.ComboRestUntil(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"})
 	require.True(t, resting)
 
 	now = now.Add(61 * time.Second)
-	_, resting = svc.ComboRestUntil(ctx, 101, "model-a")
+	_, resting = svc.ComboRestUntil(ctx, ComboTarget{GroupID: 101, ModelID: "model-a"})
 	require.False(t, resting)
 }
 

@@ -69,6 +69,7 @@
                       <p class="break-all font-medium">{{ target.model_id }}</p>
                       <p class="text-xs text-gray-500 dark:text-gray-400">
                         {{ groupName(target.group_id) }}<template v-if="!target.position"> · {{ t('admin.combos.diagnostics.removed') }}</template>
+                        <template v-if="target.excluded_accounts"> · {{ t('admin.combos.accounts.excluded', { count: target.excluded_accounts }) }}</template>
                       </p>
                       <p v-if="target.advice" class="mt-1 text-xs text-amber-700 dark:text-amber-400">
                         {{ t(`admin.combos.diagnostics.advice.${target.advice}`) }}

@@ -17,6 +17,7 @@ export interface ComboTargetInput extends ComboTargetRef {
   video_mode: ComboCapabilityMode
   registry_model: string
   effort_levels: ComboEffort[] | null
+  excluded_account_ids: number[]
 }
 
 export interface ComboTarget extends ComboTargetInput {
@@ -94,6 +95,7 @@ export interface ComboPreviewRow extends ComboTargetRef {
   skip_reason?: string
   ready_accounts: number
   total_accounts: number
+  excluded_accounts: number
   supports_vision: boolean
   supports_video_read: boolean
   video_endpoints: ComboEndpoint[]
@@ -121,6 +123,7 @@ export type ComboDiagnosticsPeriod = '1h' | '24h' | '7d'
 
 export interface ComboTargetMetrics extends ComboTargetRef {
   position: number
+  excluded_accounts: number
   attempts: number
   successes: number
   canceled: number

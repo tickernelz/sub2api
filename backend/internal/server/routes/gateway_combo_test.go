@@ -568,6 +568,49 @@ func TestComboForwardsVideoIntactOrSkipsTheModel(t *testing.T) {
 	}
 }
 
+func TestComboNeverUsesAnExcludedAccount(t *testing.T) {
+	const kept = int64(200)
+	for _, platform := range []string{
+		service.PlatformAnthropic, service.PlatformOpenAI, service.PlatformKimi, service.PlatformZhipu, service.PlatformExperiential,
+	} {
+		for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions", "/v1/responses"} {
+			t.Run(platform+" "+path, func(t *testing.T) {
+				status := http.StatusServiceUnavailable
+				gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return status, "reply" })
+				group := gateway.groups.groups[comboTestGroupA]
+				group.Platform, group.AllowMessagesDispatch = platform, true
+				preferred := &gateway.accounts.accounts[0]
+				preferred.Platform = platform
+				spare := *preferred
+				spare.ID, spare.Priority = kept, 50
+				spare.AccountGroups = []service.AccountGroup{{AccountID: kept, GroupID: comboTestGroupA, Priority: 50}}
+				gateway.accounts.accounts = append(gateway.accounts.accounts, spare)
+				gateway.repo.edit(func(combo *service.ComboModel) {
+					combo.Targets = combo.Targets[:1]
+					combo.Targets[0].ExcludedAccountIDs = []int64{comboTestAccount}
+				})
+				body := `{"model":%q,"max_tokens":64,"input":"hi","messages":[{"role":"user","content":"hi"}]}`
+				gateway.post(path, fmt.Sprintf(body, comboTestAlias))
+
+				require.NotEmpty(t, gateway.repo.events)
+				for _, event := range gateway.repo.events {
+					require.Contains(t, []int64{0, kept}, event.AccountID)
+				}
+				comboCalls := gateway.upstream.snapshot()
+				for _, call := range comboCalls {
+					require.Equal(t, kept, call.accountID)
+				}
+				status = http.StatusOK
+				gateway.post(path, fmt.Sprintf(body, comboTestModelA))
+				if direct := gateway.upstream.snapshot()[len(comboCalls):]; len(direct) > 0 {
+					require.NotEmpty(t, comboCalls)
+					require.Equal(t, comboTestAccount, direct[0].accountID)
+				}
+			})
+		}
+	}
+}
+
 func TestComboSkipsAGroupThatRefusesTheMessagesAPI(t *testing.T) {
 	for _, test := range []struct {
 		platform string
