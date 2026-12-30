@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"maps"
 	"time"
 )
 
@@ -40,6 +41,15 @@ type ComboAttemptCall struct {
 	Entry            ComboPlanEntry
 	AttemptNumber    int
 	FailedAccountIDs map[int64]struct{}
+}
+
+func (c ComboAttemptCall) UnusableAccountIDs() map[int64]struct{} {
+	unusable := make(map[int64]struct{}, len(c.FailedAccountIDs)+len(c.Entry.Target.ExcludedAccountIDs))
+	maps.Copy(unusable, c.FailedAccountIDs)
+	for _, accountID := range c.Entry.Target.ExcludedAccountIDs {
+		unusable[accountID] = struct{}{}
+	}
+	return unusable
 }
 
 type ComboAttemptRunner interface {
@@ -191,7 +201,7 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 		}
 		if success {
 			record.Outcome = "success"
-			o.service.RecordComboTargetSuccess(ctx, entry.Target.GroupID, entry.Target.ModelID)
+			o.service.RecordComboTargetSuccess(ctx, entry.Target)
 			o.service.RecordComboAttempt(ctx, plan.Combo, record, attemptNumber)
 			result.Success = true
 			return result
@@ -226,7 +236,7 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 			return result
 		}
 		if comboFailureCountsAgainstModel(decision.ErrorClass) {
-			o.service.ApplyComboTargetFailure(ctx, entry.Target.GroupID, entry.Target.ModelID)
+			o.service.ApplyComboTargetFailure(ctx, entry.Target)
 		}
 		switch decision.Action {
 		case ComboActionRetryModel:

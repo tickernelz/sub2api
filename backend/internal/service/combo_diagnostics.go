@@ -33,23 +33,24 @@ type ComboDiagnosticsQuery struct {
 }
 
 type ComboTargetMetrics struct {
-	GroupID        int64            `json:"group_id"`
-	ModelID        string           `json:"model_id"`
-	Position       int              `json:"position"`
-	Attempts       int64            `json:"attempts"`
-	Successes      int64            `json:"successes"`
-	Canceled       int64            `json:"canceled"`
-	SuccessRate    *float64         `json:"success_rate"`
-	LatencyP50Ms   *float64         `json:"latency_p50_ms"`
-	LatencyP95Ms   *float64         `json:"latency_p95_ms"`
-	FirstTokenP50  *float64         `json:"first_token_p50_ms"`
-	FirstTokenP95  *float64         `json:"first_token_p95_ms"`
-	FallbackIn     int64            `json:"fallback_in"`
-	FallbackOut    int64            `json:"fallback_out"`
-	Errors         map[string]int64 `json:"errors"`
-	LastErrorClass string           `json:"last_error_class,omitempty"`
-	LastErrorAt    *time.Time       `json:"last_error_at,omitempty"`
-	Advice         string           `json:"advice,omitempty"`
+	GroupID          int64            `json:"group_id"`
+	ModelID          string           `json:"model_id"`
+	Position         int              `json:"position"`
+	ExcludedAccounts int              `json:"excluded_accounts"`
+	Attempts         int64            `json:"attempts"`
+	Successes        int64            `json:"successes"`
+	Canceled         int64            `json:"canceled"`
+	SuccessRate      *float64         `json:"success_rate"`
+	LatencyP50Ms     *float64         `json:"latency_p50_ms"`
+	LatencyP95Ms     *float64         `json:"latency_p95_ms"`
+	FirstTokenP50    *float64         `json:"first_token_p50_ms"`
+	FirstTokenP95    *float64         `json:"first_token_p95_ms"`
+	FallbackIn       int64            `json:"fallback_in"`
+	FallbackOut      int64            `json:"fallback_out"`
+	Errors           map[string]int64 `json:"errors"`
+	LastErrorClass   string           `json:"last_error_class,omitempty"`
+	LastErrorAt      *time.Time       `json:"last_error_at,omitempty"`
+	Advice           string           `json:"advice,omitempty"`
 }
 
 type ComboTrendPoint struct {
@@ -108,6 +109,7 @@ func arrangeComboMetrics(targets []ComboTarget, measured []ComboTargetMetrics) [
 		metrics := byKey[key]
 		delete(byKey, key)
 		metrics.GroupID, metrics.ModelID, metrics.Position = target.GroupID, target.ModelID, index+1
+		metrics.ExcludedAccounts = len(target.ExcludedAccountIDs)
 		current = append(current, metrics)
 	}
 	for index := range current {

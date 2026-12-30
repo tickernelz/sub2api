@@ -174,7 +174,7 @@ func (r *comboRequestRunner) RunComboAttempt(ctx context.Context, call service.C
 	writer := newComboAttemptWriter(r.c.Writer, r.endpoint, r.stream, r.client)
 	attempt := r.c.Copy()
 	attempt.Writer = writer
-	attemptCtx := service.WithComboAttempt(context.WithValue(ctx, ctxkey.Group, call.Entry.Group), call.FailedAccountIDs)
+	attemptCtx := service.WithComboAttempt(context.WithValue(ctx, ctxkey.Group, call.Entry.Group), call.UnusableAccountIDs())
 	attempt.Request = r.c.Request.Clone(attemptCtx)
 	requestmodel.ResetRequestBody(attempt.Request, body)
 	attempt.Set(string(middleware2.ContextKeyAPIKey), r.scope.KeyForTarget(call.Entry.Group))

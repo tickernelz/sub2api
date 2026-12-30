@@ -102,7 +102,7 @@ func buildComboTargetCandidate(registry *ModelRegistry, target ComboTarget, grou
 		if !comboAccountServesModel(group, account, target.ModelID) {
 			continue
 		}
-		if !account.IsSchedulable() {
+		if target.excludesAccount(account.ID) || !account.IsSchedulable() {
 			continue
 		}
 		ready++

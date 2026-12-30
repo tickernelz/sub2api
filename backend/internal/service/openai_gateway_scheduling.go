@@ -286,7 +286,7 @@ func (s *OpenAIGatewayService) SelectAccountForTokenCount(
 		platform,
 		sessionHash,
 		requestedModel,
-		nil,
+		ComboExcludedAccountIDs(ctx),
 		false,
 		0,
 		requiredCapability,

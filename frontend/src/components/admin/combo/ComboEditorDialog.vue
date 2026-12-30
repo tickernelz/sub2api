@@ -331,7 +331,8 @@ const pickedTarget = computed(() =>
         vision_mode: 'auto' as const,
         video_mode: 'auto' as const,
         registry_model: '',
-        effort_levels: null
+        effort_levels: null,
+        excluded_account_ids: []
       }
     : null
 )

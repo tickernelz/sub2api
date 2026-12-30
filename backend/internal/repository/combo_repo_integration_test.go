@@ -31,7 +31,7 @@ func TestComboRepositoryKeepsOneWinnerForConcurrentEdits(t *testing.T) {
 	combo := newComboIntegrationModel(t, repo, "integration-edit")
 
 	first := *combo
-	first.Targets = []service.ComboTarget{{GroupID: 72, ModelID: "model-b", VisionMode: "yes", VideoMode: "no"}, {GroupID: 71, ModelID: "model-a"}}
+	first.Targets = []service.ComboTarget{{GroupID: 72, ModelID: "model-b", VisionMode: "yes", VideoMode: "no", ExcludedAccountIDs: []int64{3, 8}}, {GroupID: 71, ModelID: "model-a"}}
 	_, err := repo.Update(ctx, &first, combo.Revision)
 	require.NoError(t, err)
 	second := *combo
@@ -43,6 +43,10 @@ func TestComboRepositoryKeepsOneWinnerForConcurrentEdits(t *testing.T) {
 	require.Equal(t, "model-b", saved.Targets[0].ModelID)
 	require.Equal(t, []string{"yes", "no"}, []string{saved.Targets[0].VisionMode, saved.Targets[0].VideoMode})
 	require.Equal(t, []string{"auto", "auto"}, []string{saved.Targets[1].VisionMode, saved.Targets[1].VideoMode})
+	require.Equal(t, [][]int64{{3, 8}, {}}, [][]int64{saved.Targets[0].ExcludedAccountIDs, saved.Targets[1].ExcludedAccountIDs})
+	reopened, err := repo.Get(ctx, combo.ID)
+	require.NoError(t, err)
+	require.Equal(t, []int64{3, 8}, reopened.Targets[0].ExcludedAccountIDs)
 	require.Greater(t, saved.Revision, combo.Revision)
 }
 

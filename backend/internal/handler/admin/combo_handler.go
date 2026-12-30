@@ -20,12 +20,13 @@ func NewComboHandler(comboService *service.ComboService) *ComboHandler {
 }
 
 type ComboTargetRequest struct {
-	GroupID       int64    `json:"group_id" binding:"required"`
-	ModelID       string   `json:"model_id" binding:"required"`
-	VisionMode    string   `json:"vision_mode"`
-	VideoMode     string   `json:"video_mode"`
-	RegistryModel string   `json:"registry_model"`
-	EffortLevels  []string `json:"effort_levels"`
+	GroupID            int64    `json:"group_id" binding:"required"`
+	ModelID            string   `json:"model_id" binding:"required"`
+	VisionMode         string   `json:"vision_mode"`
+	VideoMode          string   `json:"video_mode"`
+	RegistryModel      string   `json:"registry_model"`
+	EffortLevels       []string `json:"effort_levels"`
+	ExcludedAccountIDs []int64  `json:"excluded_account_ids"`
 }
 
 type ComboModelRequest struct {
@@ -86,13 +87,14 @@ func (r ComboModelRequest) toService(comboID int64) *service.ComboModel {
 	}
 	for i, target := range r.Targets {
 		combo.Targets = append(combo.Targets, service.ComboTarget{
-			Position:      i + 1,
-			GroupID:       target.GroupID,
-			ModelID:       target.ModelID,
-			VisionMode:    target.VisionMode,
-			VideoMode:     target.VideoMode,
-			RegistryModel: target.RegistryModel,
-			EffortLevels:  target.EffortLevels,
+			Position:           i + 1,
+			GroupID:            target.GroupID,
+			ModelID:            target.ModelID,
+			VisionMode:         target.VisionMode,
+			VideoMode:          target.VideoMode,
+			RegistryModel:      target.RegistryModel,
+			EffortLevels:       target.EffortLevels,
+			ExcludedAccountIDs: target.ExcludedAccountIDs,
 		})
 	}
 	return combo

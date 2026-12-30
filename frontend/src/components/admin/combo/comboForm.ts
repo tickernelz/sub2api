@@ -104,8 +104,16 @@ export function comboPreviewRequestFrom(form: ComboForm, options: ComboPreviewOp
   }
 }
 
-export function comboTargetInput({ group_id, model_id, vision_mode, video_mode, registry_model, effort_levels }: ComboTargetInput): ComboTargetInput {
-  return { group_id, model_id, vision_mode, video_mode, registry_model, effort_levels }
+export function comboTargetInput({
+  group_id,
+  model_id,
+  vision_mode,
+  video_mode,
+  registry_model,
+  effort_levels,
+  excluded_account_ids
+}: ComboTargetInput): ComboTargetInput {
+  return { group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, excluded_account_ids: [...excluded_account_ids] }
 }
 
 export function comboTargetKey(target: ComboTargetRef): string {

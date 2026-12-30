@@ -48,6 +48,9 @@
               <span class="combo-chip" :class="readyClass(rowOf(target)!)">
                 {{ t('admin.combos.editor.accountsReady', { ready: rowOf(target)!.ready_accounts, total: rowOf(target)!.total_accounts }) }}
               </span>
+              <span v-if="rowOf(target)!.excluded_accounts" class="combo-chip combo-chip-neutral">
+                {{ t('admin.combos.accounts.excluded', { count: rowOf(target)!.excluded_accounts }) }}
+              </span>
               <span class="combo-chip combo-chip-neutral">
                 {{ t('admin.combos.editor.visionLabel') }}: {{ capabilityLabel(rowOf(target)!, target, target.vision_mode, rowOf(target)!.supports_vision, rowOf(target)!.vision_known) }}
               </span>
@@ -85,6 +88,7 @@
               </label>
             </div>
             <p v-if="videoHint(target)" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ videoHint(target) }}</p>
+            <ComboTargetAccounts :target="target" :index="index" @change="update(index, $event)" />
             <ComboModelDetails v-if="rowOf(target)" :target="target" :row="rowOf(target)!" :index="index" @change="update(index, $event)" />
           </div>
           <div class="flex flex-shrink-0 items-center">
@@ -131,6 +135,7 @@ import { VueDraggable } from 'vue-draggable-plus'
 import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import ComboModelDetails from './ComboModelDetails.vue'
+import ComboTargetAccounts from './ComboTargetAccounts.vue'
 import type { AdminGroup } from '@/types'
 import type { ComboCapabilityMode, ComboPreviewRow, ComboTargetInput, ComboTargetMetrics } from '@/api/admin/combos'
 import { comboTargetKey, formatComboDuration, formatComboRate, moveComboTarget } from './comboForm'

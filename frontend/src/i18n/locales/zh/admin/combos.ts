@@ -82,6 +82,15 @@ export default {
       effortCustomHint: '仅发送勾选的级别。如果模型没有推理强度设置，请全部不勾选。',
       effortAutoHint: '依据匹配的模型。'
     },
+    accounts: {
+      allUsed: '账号：全部使用',
+      someExcluded: '账号：已排除 {count} 个',
+      excluded: '已排除 {count} 个',
+      legend: '{model} 使用的账号',
+      hint: '取消勾选后，此组合不会通过该账号使用此模型。至少保留一个账号。之后加入分组的账号会自动使用。',
+      noneLeft: '请至少勾选一个账号。',
+      loadFailed: '无法加载账号'
+    },
     editor: {
       createTitle: '创建组合',
       editTitle: '编辑组合',
@@ -194,7 +203,8 @@ export default {
       COMBO_ALIAS_EXISTS: '已有其他组合使用此模型 ID。',
       COMBO_ALIAS_RESERVED: '此模型 ID 已被现有模型使用。',
       COMBO_REVISION_CONFLICT: '其他人修改了此组合，请刷新后重试。',
-      COMBO_INVALID: '组合配置无法使用，请确认至少一个模型有可用账号。'
+      COMBO_INVALID: '组合配置无法使用，请确认至少一个模型有可用账号。',
+      COMBO_ACCOUNTS_ALL_EXCLUDED: '{model} 的账号已全部排除，请至少保留一个。'
     },
     diagnostics: {
       title: '性能：{name}',

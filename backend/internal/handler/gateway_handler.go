@@ -2630,7 +2630,7 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	// OpenAI 族账号时该账号不可计数：跳过（记入排除集重选）而不是对
 	// /v1/messages/count_tokens 报 500；可计数账号与单目标请求按既有语义直接转发。
 	isPoolRequest := service.GenericCompositePoolActive(c.Request.Context())
-	var excludedAccountIDs map[int64]struct{}
+	excludedAccountIDs := service.ComboExcludedAccountIDs(c.Request.Context())
 	var account *service.Account
 	for {
 		account, err = h.gatewayService.SelectAccountForModelWithExclusions(c.Request.Context(), apiKey.GroupID, sessionHash, parsedReq.Model, excludedAccountIDs)
@@ -2660,9 +2660,6 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 		)
 		// 选号链可能已为该账号注册会话槽：排除前释放，再用排除集重选。
 		h.gatewayService.ReleaseAccountSession(context.Background(), account, sessionHash)
-		if excludedAccountIDs == nil {
-			excludedAccountIDs = make(map[int64]struct{})
-		}
 		excludedAccountIDs[account.ID] = struct{}{}
 	}
 	setOpsSelectedAccount(c, account.ID, account.Platform)
