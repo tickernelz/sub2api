@@ -1,0 +1,59 @@
+# Combo Intelligence
+
+A combo is one model name for clients, backed by an ordered list of group and model pairs. Clients keep using the same name while administrators change what is behind it.
+
+Open **Combo Intelligence** in the admin menu to create one.
+
+## How a request is routed
+
+1. The first model that is ready, allowed and able to read the request is used. Any eligible account in its group can serve it.
+2. A temporary failure is retried on the same model, up to three attempts in total, with another account when one is free.
+3. Rate limits and credential failures move to another account, then to the next model.
+4. Timeouts, refused requests and failures that took longer than five seconds go straight to the next model.
+5. A model that fails three times in a row rests for 60 seconds. When every model is resting, they are still tried in order.
+6. The client sees an error only after every model has failed, or when part of the answer was already sent.
+
+Every attempt reads the latest saved configuration. Editing, disabling or deleting a combo never cuts off an attempt that is already running.
+
+## Supported APIs
+
+| API | Paths |
+| --- | --- |
+| Anthropic Messages | `/v1/messages`, `/v1/messages/count_tokens` |
+| OpenAI Chat Completions | `/v1/chat/completions`, `/chat/completions` |
+| OpenAI Responses | `/v1/responses`, `/responses`, `/backend-api/codex/responses` |
+
+Responses over WebSocket and other endpoints reject combo names. Active combos appear in `/v1/models` for keys that can use them.
+
+```bash
+curl https://your-host/v1/chat/completions \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"work-assistant","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+## Behavior settings
+
+- **Built-in instruction** is added to the client's own instructions and never replaces them.
+- **Images and video** are accepted only when the setting is on, and only models that can read the attachment are called.
+- **Reasoning effort** follows `minimal < low < medium < high < xhigh < max`. Each model receives the highest level it supports without exceeding the requested one, calculated again for every attempt.
+
+## Access and billing
+
+- A combo can be open to all key groups or limited to selected ones.
+- Exclusive and subscription groups behind a combo are used only for people who already have access to them.
+- Usage is charged to the original key and its group at the price of the model that answered. Usage records show the combo name as the requested model.
+- Balance and rate limits are checked once per request, however many attempts it takes.
+
+## Performance panel
+
+The panel shows requests, success rate, latency, time to first token, switches between models and errors for the last hour, 24 hours or 7 days. It may suggest moving a model down, but the order changes only when an administrator saves it. Attempt records are kept for 30 days and contain no prompts, attachments or keys.
+
+## Configuration
+
+```yaml
+gateway:
+  combo_attempts_per_model: 3
+  combo_retry_window_seconds: 5
+  combo_model_rest_seconds: 60
+```
