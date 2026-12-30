@@ -46,6 +46,14 @@ export default {
       video: '视频',
       image_video: '图片和视频'
     },
+    accountStatus: {
+      ready: '可用',
+      paused: '已暂停',
+      expired: '已过期',
+      rate_limited: '限流中',
+      cooling_down: '冷却中',
+      quota_exceeded: '额度已用完'
+    },
     capability: {
       yes: '支持',
       no: '不支持',
@@ -81,6 +89,9 @@ export default {
       removed: '已移除 {model}',
       unknownGroup: '分组 {id}',
       accountsReady: '{total} 个账号中 {ready} 个可用',
+      moreAccounts: '另有 {count} 个',
+      servedBy: '{model} 的账号：{total} 个中 {ready} 个可用',
+      noAccounts: '此分组中没有账号提供该模型。',
       lastDay: '最近 24 小时：成功率 {rate}，典型延迟 {latency}，{errors} 个错误。',
       visionLabel: '图片',
       videoLabel: '视频',

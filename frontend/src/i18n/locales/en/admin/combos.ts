@@ -46,6 +46,14 @@ export default {
       video: 'Video',
       image_video: 'Images and video'
     },
+    accountStatus: {
+      ready: 'ready',
+      paused: 'paused',
+      expired: 'expired',
+      rate_limited: 'rate limited',
+      cooling_down: 'cooling down',
+      quota_exceeded: 'quota used up'
+    },
     capability: {
       yes: 'yes',
       no: 'no',
@@ -81,6 +89,9 @@ export default {
       removed: '{model} removed',
       unknownGroup: 'Group {id}',
       accountsReady: '{ready} of {total} accounts ready',
+      moreAccounts: '+{count} more',
+      servedBy: 'Accounts for {model}: {ready} of {total} ready',
+      noAccounts: 'No account in this group serves this model.',
       lastDay: 'Last 24 hours: {rate} success, {latency} typical, {errors} errors.',
       visionLabel: 'Images',
       videoLabel: 'Video',
