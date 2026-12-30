@@ -94,7 +94,7 @@ func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Acco
 	videoCarriers := make(map[string]int, len(candidate.Endpoints))
 	for i := range accounts {
 		account := &accounts[i]
-		if !account.IsModelSupported(target.ModelID) {
+		if !comboAccountServesModel(group, account, target.ModelID) {
 			continue
 		}
 		if !account.IsSchedulable() {

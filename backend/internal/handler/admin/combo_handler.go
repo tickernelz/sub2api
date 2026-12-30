@@ -117,6 +117,20 @@ func (h *ComboHandler) Get(c *gin.Context) {
 	response.Success(c, combo)
 }
 
+func (h *ComboHandler) GroupModels(c *gin.Context) {
+	groupID, err := strconv.ParseInt(strings.TrimSpace(c.Query("group_id")), 10, 64)
+	if err != nil || groupID <= 0 {
+		response.BadRequest(c, "Invalid group_id")
+		return
+	}
+	models, err := h.comboService.GroupModels(c.Request.Context(), groupID, c.Query("model"))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, models)
+}
+
 func (h *ComboHandler) Create(c *gin.Context) {
 	var req ComboModelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
