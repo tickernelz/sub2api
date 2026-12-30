@@ -470,7 +470,20 @@ The upstream `.gitignore` ignores `AGENTS.md` (line 130) and `CLAUDE.md`. This f
 
 ## 4. Safe upstream synchronization
 
-Use a full rewrite from upstream rather than `git merge wei-shaw/main`. Large upstream refactors make broad merges prone to duplicate declarations, stale file bodies, and broken wiring.
+Default: merge `wei-shaw/main` into a branch cut from `origin/main` and ship it through a pull request. Feature work reaches `main` through merge commits, so a merge keeps that history and never needs a force push. Count the conflicts first:
+
+```bash
+git fetch wei-shaw
+git merge-tree --write-tree --name-only origin/main wei-shaw/main
+```
+
+Resolve every conflict by keeping the upstream structure and re-applying the fork behavior from section 2. A clean auto-merge is not proof, so before running the gates also check:
+
+- fork-only code that builds or inspects an upstream type (`OpenAIForwardResult`, `apicompat.ChatDelta`) handles the fields upstream added;
+- the call counts of entry B;
+- a migration number used on both sides is safe, because the runner tracks file names.
+
+Fall back to the full rewrite below only when an upstream refactor makes the merge unreadable.
 
 The following procedure is a maintainer runbook; do not execute destructive steps without explicit authorization for the current task.
 

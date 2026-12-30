@@ -34,15 +34,6 @@ func UpstreamOutputReplayable(c *gin.Context) bool {
 	return ok
 }
 
-// KeepUpstreamOutputReplayable accounts for heartbeat bytes written between two attempts.
-func KeepUpstreamOutputReplayable(c *gin.Context, written int) {
-	value, _ := c.Get(upstreamReplayableOutputKey)
-	output, ok := value.(upstreamReplayableOutput)
-	if ok && output.size+written == OpenAICompactKeepaliveAdjustedWrittenSize(c) {
-		markUpstreamOutputReplayable(c, output.state)
-	}
-}
-
 // RefuseUnresumableUpstream skips an account whose upstream protocol cannot continue the reasoning the client already holds.
 func RefuseUnresumableUpstream(c *gin.Context) error {
 	if !UpstreamOutputReplayable(c) {
@@ -143,7 +134,7 @@ func chatChunkReasoningOnly(chunk *apicompat.ChatCompletionsChunk) bool {
 		if (choice.FinishReason != nil && *choice.FinishReason != "") ||
 			(delta.Content != nil && *delta.Content != "") ||
 			(delta.Refusal != nil && *delta.Refusal != "") ||
-			len(delta.ToolCalls) > 0 || len(delta.Annotations) > 0 {
+			len(delta.ToolCalls) > 0 || len(delta.Annotations) > 0 || len(delta.ReasoningDetails) > 0 {
 			return false
 		}
 	}
