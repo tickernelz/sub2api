@@ -66,7 +66,8 @@ export default {
     details: {
       matched: 'Model details from {model}',
       matchedByHand: 'Matched by hand with {model}',
-      builtIn: 'Model details',
+      title: 'Model details',
+      customEffort: 'Custom effort levels',
       unmatched: 'No details found for {models}. Match the model or set its effort levels.',
       match: 'Match with a known model',
       matchFor: 'Known model for {model}',

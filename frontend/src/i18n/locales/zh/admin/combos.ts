@@ -66,7 +66,8 @@ export default {
     details: {
       matched: '模型信息来自 {model}',
       matchedByHand: '已手动匹配 {model}',
-      builtIn: '模型信息',
+      title: '模型信息',
+      customEffort: '自定义推理强度',
       unmatched: '未找到 {models} 的信息。请匹配模型或设置推理强度级别。',
       match: '匹配已知模型',
       matchFor: '{model} 对应的已知模型',

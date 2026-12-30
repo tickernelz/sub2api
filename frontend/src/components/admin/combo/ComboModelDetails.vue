@@ -84,9 +84,11 @@ const custom = computed(() => props.target.effort_levels !== null)
 const needsHelp = computed(() => !props.row.effort_known)
 const summary = computed(() => {
   if (needsHelp.value) return t('admin.combos.details.unmatched', { models: props.row.unmatched_models.join(', ') })
-  if (props.target.registry_model) return t('admin.combos.details.matchedByHand', { model: props.target.registry_model })
-  if (props.row.registry_models.length) return t('admin.combos.details.matched', { model: props.row.registry_models.join(', ') })
-  return t('admin.combos.details.builtIn')
+  const parts: string[] = []
+  if (props.target.registry_model) parts.push(t('admin.combos.details.matchedByHand', { model: props.target.registry_model }))
+  else if (props.row.registry_models.length) parts.push(t('admin.combos.details.matched', { model: props.row.registry_models.join(', ') }))
+  if (custom.value) parts.push(t('admin.combos.details.customEffort'))
+  return parts.join(' · ') || t('admin.combos.details.title')
 })
 const registryHint = computed(() => {
   if (updatedAt.value === undefined) return t('admin.combos.details.source')
