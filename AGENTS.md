@@ -425,6 +425,14 @@ go test -tags=unit ./internal/pkg/mlai/ ./internal/service/ -run 'MLAI|Mlai' -co
 cd ../frontend && ./node_modules/.bin/vitest run src/components/account/__tests__/MLAI
 ```
 
+### O. Docker upgrade without cutting streams
+
+`deploy/docker-hot-upgrade.sh` installs an image's binary into the running container and signals the upstream supervisor (`backend/internal/server/graceful`). It returns when the new worker serves; the old worker drains in the background.
+
+- The script waits for three supervisor log messages. `deploy/tests/docker-hot-upgrade-test.sh` (CI job `shell`) fails when upstream rewords them; update the script and the test together.
+- After an upstream change to `graceful/`, rehearse on a throwaway stack: an open stream must finish across the switch, and recreating the container must cut it.
+- Keep every migration compatible with the previous release, because both versions run against the same database during the drain.
+
 ### Retired fork features
 
 Features removed because upstream now ships an equivalent with the same behavior:
