@@ -187,7 +187,7 @@ func retryRawChatStream(ctx context.Context, c *gin.Context, account *Account, b
 		}
 		if !errors.As(err, &reset) {
 			var failover *UpstreamFailoverError
-			if attempt > initial+1 && errors.As(err, &failover) {
+			if attempt > initial+1 && errors.As(err, &failover) && !UpstreamOutputReplayable(c) {
 				failover.NextAccountAction = NextAccountStop
 				failover.RetryableOnSameAccount = false
 			}
@@ -220,39 +220,56 @@ func rawChatHasHostedTools(body []byte) bool {
 	return false
 }
 
-func rawChatStreamPreludeLine(line string) bool {
+type rawChatLineKind int
+
+const (
+	rawChatLinePrelude rawChatLineKind = iota
+	rawChatLineReasoning
+	rawChatLineOutput
+)
+
+func classifyRawChatLine(line string) rawChatLineKind {
 	if line == "" || strings.HasPrefix(line, ":") {
-		return true
+		return rawChatLinePrelude
 	}
 	payload, ok := extractOpenAISSEDataLine(line)
 	if !ok || !gjson.Valid(payload) {
-		return false
+		return rawChatLineOutput
 	}
 	chunk := gjson.Parse(payload)
 	choices := chunk.Get("choices")
 	if !choices.IsArray() || chunk.Get("error").Exists() || chunk.Get("usage").Type != gjson.Null || chunk.Get("type").Exists() {
-		return false
+		return rawChatLineOutput
 	}
+	kind := rawChatLinePrelude
 	for _, choice := range choices.Array() {
 		delta := choice.Get("delta")
-		if !delta.IsObject() || choice.Get("finish_reason").Type != gjson.Null || choice.Get("message").Exists() {
-			return false
+		if !delta.IsObject() || choice.Get("finish_reason").String() != "" || choice.Get("message").Exists() {
+			return rawChatLineOutput
 		}
-		safe := true
 		delta.ForEach(func(key, value gjson.Result) bool {
-			switch key.String() {
-			case "role":
-				safe = value.String() == "assistant"
-			case "content":
-				safe = value.String() == ""
-			default:
-				safe = false
+			if field := classifyRawChatDeltaField(key.String(), value); field > kind {
+				kind = field
 			}
-			return safe
+			return kind != rawChatLineOutput
 		})
-		if !safe {
-			return false
+	}
+	return kind
+}
+
+func classifyRawChatDeltaField(key string, value gjson.Result) rawChatLineKind {
+	if value.Type == gjson.Null || (value.Type == gjson.String && value.Str == "") || (value.IsArray() && len(value.Array()) == 0) {
+		return rawChatLinePrelude
+	}
+	switch key {
+	case "role":
+		if value.String() == "assistant" {
+			return rawChatLinePrelude
+		}
+	case "reasoning_content", "reasoning", "reasoning_text", "thinking":
+		if value.Type == gjson.String {
+			return rawChatLineReasoning
 		}
 	}
-	return true
+	return rawChatLineOutput
 }
