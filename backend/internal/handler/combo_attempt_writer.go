@@ -20,7 +20,17 @@ type comboAttemptWriter struct {
 	headers   http.Header
 	status    int
 	buffer    bytes.Buffer
+	scanned   int
+	failed    bool
 }
+
+type comboSSEFrameKind int
+
+const (
+	comboSSEFramePrelude comboSSEFrameKind = iota
+	comboSSEFrameVisible
+	comboSSEFrameError
+)
 
 func newComboAttemptWriter(parent gin.ResponseWriter, protocol string, streaming bool) *comboAttemptWriter {
 	return &comboAttemptWriter{
@@ -45,6 +55,12 @@ func (w *comboAttemptWriter) WriteHeader(code int) {
 		return
 	}
 	w.status = code
+}
+
+func (w *comboAttemptWriter) WriteHeaderNow() {
+	if w.committed {
+		w.ResponseWriter.WriteHeaderNow()
+	}
 }
 
 func (w *comboAttemptWriter) Write(data []byte) (int, error) {
@@ -99,10 +115,24 @@ func (w *comboAttemptWriter) committedBytes() int {
 }
 
 func (w *comboAttemptWriter) bufferHasVisibleOutput() bool {
-	if !w.streaming {
+	if !w.streaming || w.failed || w.status >= http.StatusBadRequest {
 		return false
 	}
-	return comboSafeSSEPrefixBytes(w.protocol, w.buffer.Bytes()) < w.buffer.Len()
+	for {
+		size := comboSSEFrameLength(w.buffer.Bytes()[w.scanned:])
+		if size == 0 {
+			return false
+		}
+		frame := string(w.buffer.Bytes()[w.scanned : w.scanned+size])
+		w.scanned += size
+		switch classifyComboSSEFrame(w.protocol, frame) {
+		case comboSSEFrameVisible:
+			return true
+		case comboSSEFrameError:
+			w.failed = true
+			return false
+		}
+	}
 }
 
 func (w *comboAttemptWriter) commit() error {
@@ -130,72 +160,79 @@ func (w *comboAttemptWriter) discard() {
 		return
 	}
 	w.buffer.Reset()
+	w.scanned = 0
+	w.failed = false
 	w.headers = make(http.Header)
 	w.status = http.StatusOK
 }
 
-func comboSafeSSEPrefixBytes(protocol string, body []byte) int {
-	if len(body) == 0 {
-		return 0
-	}
-	offset := 0
-	for offset < len(body) {
-		next := bytes.Index(body[offset:], []byte("\n\n"))
-		if next < 0 {
-			break
+func comboSSEFrameLength(body []byte) int {
+	size := 0
+	for _, separator := range []string{"\n\n", "\r\n\r\n"} {
+		index := bytes.Index(body, []byte(separator))
+		if index >= 0 && (size == 0 || index+len(separator) < size) {
+			size = index + len(separator)
 		}
-		frame := body[offset : offset+next+2]
-		if !comboSSEFrameIsPrelude(protocol, string(frame)) {
-			break
-		}
-		offset += next + 2
 	}
-	return offset
+	return size
 }
 
-func comboSSEFrameIsPrelude(protocol, frame string) bool {
+func classifyComboSSEFrame(protocol, frame string) comboSSEFrameKind {
 	var dataLines []string
 	for _, line := range strings.Split(frame, "\n") {
 		line = strings.TrimRight(line, "\r")
-		if line == "" || strings.HasPrefix(line, ":") {
+		if name, ok := strings.CutPrefix(line, "event:"); ok {
+			if strings.TrimSpace(name) == "error" {
+				return comboSSEFrameError
+			}
 			continue
 		}
-		if strings.HasPrefix(line, "event:") || strings.HasPrefix(line, "id:") || strings.HasPrefix(line, "retry:") {
+		if data, ok := strings.CutPrefix(line, "data:"); ok {
+			dataLines = append(dataLines, strings.TrimSpace(data))
 			continue
 		}
-		if strings.HasPrefix(line, "data:") {
-			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+		if line == "" || strings.HasPrefix(line, ":") || strings.HasPrefix(line, "id:") || strings.HasPrefix(line, "retry:") {
 			continue
 		}
-		return false
-	}
-	if len(dataLines) == 0 {
-		return true
+		return comboSSEFrameVisible
 	}
 	payload := strings.Join(dataLines, "\n")
+	if payload == "" {
+		return comboSSEFramePrelude
+	}
+	kind := gjson.Get(payload, "type").String()
+	if kind == "error" || kind == "response.failed" || gjson.Get(payload, "error").IsObject() {
+		return comboSSEFrameError
+	}
+	prelude := false
 	switch protocol {
 	case service.CompositeRouteEndpointMessages, service.CompositeRouteEndpointCountTokens:
-		return anthropicSSEPayloadIsPrelude(payload)
+		prelude = anthropicSSEPayloadIsPrelude(payload)
 	case service.CompositeRouteEndpointResponses:
-		return responsesSSEPayloadIsPrelude(payload)
+		prelude = responsesSSEPayloadIsPrelude(kind)
 	default:
-		return openAIChatSSEPayloadIsPrelude(payload)
+		prelude = openAIChatSSEPayloadIsPrelude(payload)
 	}
+	if prelude {
+		return comboSSEFramePrelude
+	}
+	return comboSSEFrameVisible
 }
 
 func anthropicSSEPayloadIsPrelude(payload string) bool {
-	switch comboSSEJSONString(payload, "type") {
+	switch gjson.Get(payload, "type").String() {
 	case "", "ping", "message_start", "content_block_stop":
 		return true
 	case "content_block_start":
-		return !strings.Contains(payload, `"tool_use"`) && !strings.Contains(payload, `"server_tool_use"`)
+		blockType := gjson.Get(payload, "content_block.type").String()
+		return blockType == "text" || blockType == "thinking"
 	default:
 		return false
 	}
 }
 
-func responsesSSEPayloadIsPrelude(payload string) bool {
-	switch comboSSEJSONString(payload, "type") {
+func responsesSSEPayloadIsPrelude(kind string) bool {
+	switch kind {
 	case "", "response.created", "response.in_progress", "response.queued", "response.metadata":
 		return true
 	default:
@@ -240,26 +277,4 @@ func openAIChatSSEPayloadIsPrelude(payload string) bool {
 		}
 	}
 	return true
-}
-
-func comboSSEJSONString(payload, field string) string {
-	marker := `"` + field + `"`
-	index := strings.Index(payload, marker)
-	if index < 0 {
-		return ""
-	}
-	rest := payload[index+len(marker):]
-	colon := strings.Index(rest, ":")
-	if colon < 0 {
-		return ""
-	}
-	rest = strings.TrimSpace(rest[colon+1:])
-	if !strings.HasPrefix(rest, `"`) {
-		return ""
-	}
-	end := strings.Index(rest[1:], `"`)
-	if end < 0 {
-		return ""
-	}
-	return rest[1 : 1+end]
 }
