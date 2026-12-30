@@ -102,10 +102,8 @@ topdown=$(sed 's/.*"Layers":\[//; s/\].*//' "$work/manifest.json" | tr ',' '\n' 
 mkdir -p "$work/out"
 for name in sub2api resources; do
   for layer in $topdown; do
-    if tar -tf "$work/$layer" | grep -q "^app/$name\(/\|$\)"; then
-      tar -xf "$work/$layer" -C "$work/out" "app/$name" || die 1 "could not unpack app/$name from $image"
-      break
-    fi
+    tar -xf "$work/$layer" -C "$work/out" "app/$name" 2>/dev/null && break
+    [ ! -e "$work/out/app/$name" ] || die 1 "could not unpack app/$name from $image"
   done
   [ -e "$work/out/app/$name" ] || die 1 "$image has no app/$name"
 done
