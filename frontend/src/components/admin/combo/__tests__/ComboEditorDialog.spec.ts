@@ -1,0 +1,157 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as VueI18n from 'vue-i18n'
+import type { AdminGroup } from '@/types'
+import type { ComboModel, ComboPreviewRow, ComboTargetInput } from '@/api/admin/combos'
+import ComboEditorDialog from '../ComboEditorDialog.vue'
+import ComboTargetList from '../ComboTargetList.vue'
+import { comboPreviewRequestFrom, emptyComboForm, suggestComboKey, validateComboForm } from '../comboForm'
+
+const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  preview: vi.fn()
+}))
+
+vi.mock('@/api/admin/combos', () => ({ default: api }))
+vi.mock('@/api/admin/groups', () => ({ default: { getModelAllowlistCandidates: vi.fn().mockResolvedValue([]) } }))
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof VueI18n>()),
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key),
+    te: () => true
+  })
+}))
+
+const groups = [
+  { id: 1, name: 'Alpha', platform: 'openai' },
+  { id: 2, name: 'Beta', platform: 'anthropic' }
+] as AdminGroup[]
+
+const savedCombo: ComboModel = {
+  id: 7,
+  combo_key: 'work-assistant',
+  display_name: 'Work assistant',
+  description: '',
+  status: 'active',
+  revision: 3,
+  default_effort: 'max',
+  allow_vision: true,
+  allow_video_read: false,
+  system_instruction: '',
+  scope_all_groups: true,
+  access_group_ids: null,
+  targets: [
+    { id: 1, combo_id: 7, position: 1, group_id: 1, model_id: 'model-a' },
+    { id: 2, combo_id: 7, position: 2, group_id: 2, model_id: 'model-b' }
+  ],
+  updated_at: ''
+}
+
+function mountEditor() {
+  return mount(ComboEditorDialog, {
+    props: { show: true, comboId: 7, groups },
+    attachTo: document.body,
+    global: {
+      stubs: {
+        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        ConfirmDialog: true,
+        ComboPreviewPanel: true,
+        Select: true
+      }
+    }
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  document.body.innerHTML = ''
+  api.get.mockResolvedValue(structuredClone(savedCombo))
+  api.preview.mockResolvedValue({ endpoint: 'messages', rejected: false, media: [], rows: [] })
+})
+
+describe('ComboEditorDialog', () => {
+  it('saves the reordered priority with the loaded revision', async () => {
+    api.update.mockResolvedValue(savedCombo)
+    const wrapper = mountEditor()
+    await flushPromises()
+    await wrapper.get('[data-test="combo-target-1"] button').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const [id, payload] = api.update.mock.calls[0]
+    expect(id).toBe(7)
+    expect(payload.revision).toBe(3)
+    expect(payload.targets).toEqual([
+      { group_id: 2, model_id: 'model-b' },
+      { group_id: 1, model_id: 'model-a' }
+    ])
+    expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
+  it('keeps the draft after a revision conflict and can save it over the newer version', async () => {
+    api.update.mockRejectedValueOnce({ reason: 'COMBO_REVISION_CONFLICT', message: 'conflict' }).mockResolvedValueOnce(savedCombo)
+    const wrapper = mountEditor()
+    await flushPromises()
+    await wrapper.get('#combo-name').setValue('My draft')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('saved')).toBeUndefined()
+    expect((wrapper.get('#combo-name').element as HTMLInputElement).value).toBe('My draft')
+
+    api.get.mockResolvedValueOnce({ ...structuredClone(savedCombo), revision: 4 })
+    await wrapper.findAll('[role="alert"] button')[1].trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.update.mock.calls[1][1]).toMatchObject({ revision: 4, display_name: 'My draft' })
+  })
+
+  it('blocks saving an invalid model ID', async () => {
+    const wrapper = mountEditor()
+    await flushPromises()
+    await wrapper.get('#combo-key').setValue('Not Valid!')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.update).not.toHaveBeenCalled()
+    expect(wrapper.get('#combo-key-hint').text()).toBe('admin.combos.validation.keyFormat')
+  })
+})
+
+describe('ComboTargetList', () => {
+  it('keeps keyboard focus on the moved row and announces its position', async () => {
+    const wrapper = mount(ComboTargetList, {
+      props: {
+        modelValue: savedCombo.targets!,
+        groups,
+        previewRows: [] as ComboPreviewRow[],
+        'onUpdate:modelValue': (value: ComboTargetInput[]) => wrapper.setProps({ modelValue: value })
+      },
+      attachTo: document.body
+    })
+    await wrapper.get('[data-test="combo-target-1"] button').trigger('click')
+    await flushPromises()
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('admin.combos.editor.moveDown {"model":"model-b"}')
+    expect(wrapper.get('[role="status"]').text()).toContain('"position":1')
+  })
+})
+
+describe('comboForm', () => {
+  it('suggests client-safe model IDs', () => {
+    expect(suggestComboKey('  Asisten Kerja #1 ')).toBe('asisten-kerja-1')
+  })
+
+  it('rejects a model ID that points at its own target', () => {
+    const form = { ...emptyComboForm(), comboKey: 'model-a', targets: [{ group_id: 1, model_id: 'Model-A' }] }
+    expect(validateComboForm(form)).toEqual({ comboKey: 'keySelfReference' })
+  })
+
+  it('previews images and video together without losing either input', () => {
+    const request = comboPreviewRequestFrom(emptyComboForm(), {
+      endpoint: 'responses',
+      media: 'image_video',
+      requestedEffort: 'max'
+    })
+    expect(request).toMatchObject({ has_image: true, has_video: true, endpoint: 'responses', requested_effort: 'max' })
+  })
+})
