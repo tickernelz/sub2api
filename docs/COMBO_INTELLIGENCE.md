@@ -36,6 +36,8 @@ curl https://your-host/v1/chat/completions \
 
 - **Built-in instruction** is added to the client's own instructions and never replaces them.
 - **Images and video** are accepted only when the setting is on, and only models that can read the attachment are called.
+- **Reads images / Reads video** on each model decides whether it receives them. *Automatic* follows the upstream model behind the account mapping: the account's `image_input_models`, then synced model details, then the model name. Choose *Yes* or *No* when the detection is wrong.
+- **Video** is offered only for models whose accounts can pass it on unchanged, which needs the same API type on both sides. Other API types skip the model for video instead of dropping the attachment.
 - **Reasoning effort** follows `minimal < low < medium < high < xhigh < max`. Each model receives the highest level it supports without exceeding the requested one, calculated again for every attempt.
 
 ## Access and billing

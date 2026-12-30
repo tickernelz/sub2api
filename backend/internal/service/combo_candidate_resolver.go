@@ -90,7 +90,8 @@ func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Acco
 	}
 	ready := 0
 	visionSupported := 0
-	videoSupported := 0
+	bridgesVideo := false
+	videoCarriers := make(map[string]int, len(candidate.Endpoints))
 	for i := range accounts {
 		account := &accounts[i]
 		if !account.IsModelSupported(target.ModelID) {
@@ -105,12 +106,35 @@ func buildComboTargetCandidate(target ComboTarget, group *Group, accounts []Acco
 			visionSupported++
 		}
 		if account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead) {
-			videoSupported++
+			bridgesVideo = true
+		}
+		for _, endpoint := range candidate.Endpoints {
+			if comboAccountForwardsVideoUnchanged(account, endpoint) {
+				videoCarriers[endpoint]++
+			}
 		}
 	}
 	candidate.ReadyAccounts = ready
-	candidate.SupportsVision = ready > 0 && visionSupported == ready
-	candidate.SupportsVideoRead = videoSupported > 0
+	switch target.VisionMode {
+	case ComboCapabilityYes, ComboCapabilityNo:
+		candidate.SupportsVision = target.VisionMode == ComboCapabilityYes
+	default:
+		candidate.SupportsVision = ready > 0 && visionSupported == ready
+	}
+	for _, endpoint := range candidate.Endpoints {
+		if ready > 0 && videoCarriers[endpoint] == ready || bridgesVideo && endpoint == CompositeRouteEndpointResponses {
+			candidate.VideoPaths = append(candidate.VideoPaths, endpoint)
+		}
+	}
+	switch {
+	case target.VideoMode == ComboCapabilityNo:
+	case target.VideoMode == ComboCapabilityYes && ready == 0:
+		candidate.VideoEndpoints = candidate.Endpoints
+	case target.VideoMode == ComboCapabilityYes:
+		candidate.VideoEndpoints = candidate.VideoPaths
+	case bridgesVideo:
+		candidate.VideoEndpoints = []string{CompositeRouteEndpointResponses}
+	}
 	candidate.EffortLevelsByEndpoint = comboEffortLevelsByEndpoint(group.Platform, target.ModelID)
 	return candidate
 }
@@ -148,27 +172,47 @@ func comboEffortLevelsByEndpoint(platform, model string) map[string][]string {
 	return levels
 }
 
-func comboAccountSupportsImageInput(account *Account, model string) bool {
-	if account == nil {
+func comboAccountSupportsImageInput(account *Account, requestedModel string) bool {
+	model := account.GetMappedModel(requestedModel)
+	if accountCodexModelSupportsImageInput(account, model) {
+		return true
+	}
+	if account.IsOpenAICompatible() {
 		return false
 	}
-	if !account.IsOpenAICompatible() {
-		return comboPlatformModelAssumesVision(account.Platform, model)
+	if metadata, ok := account.GetUpstreamModelMetadata(model); ok && len(metadata.InputModalities) > 0 {
+		return false
 	}
-	return accountCodexModelSupportsImageInput(account, model)
+	return comboPlatformModelAssumesVision(account.Platform, model)
 }
 
 func comboPlatformModelAssumesVision(platform, model string) bool {
+	if platform != PlatformGemini && platform != PlatformAntigravity {
+		return false
+	}
 	lower := strings.ToLower(strings.TrimSpace(model))
-	if lower == "" {
+	return strings.HasPrefix(lower, "gemini-") || strings.HasPrefix(lower, "claude-") || strings.HasPrefix(lower, "imagen-")
+}
+
+func comboAccountForwardsVideoUnchanged(account *Account, endpoint string) bool {
+	if account.Type != AccountTypeAPIKey || account.IsGrok() {
 		return false
 	}
-	switch platform {
-	case PlatformAnthropic:
-		return strings.HasPrefix(lower, "claude-")
-	case PlatformGemini, PlatformAntigravity:
-		return strings.HasPrefix(lower, "gemini-") || strings.HasPrefix(lower, "claude-") || strings.HasPrefix(lower, "imagen-")
-	default:
+	inbound := APIProtocolAnthropic
+	switch endpoint {
+	case CompositeRouteEndpointChatCompletions:
+		inbound = APIProtocolChatCompletions
+	case CompositeRouteEndpointResponses:
+		inbound = APIProtocolResponses
+	}
+	if account.Platform == PlatformAnthropic {
+		return inbound == APIProtocolAnthropic
+	}
+	if !account.IsOpenAICompatible() {
 		return false
 	}
+	if account.routesByModel() {
+		return account.GetAPIProtocol() == inbound
+	}
+	return resolveUpstreamProtocol(account, inbound, "", nil) == inbound
 }

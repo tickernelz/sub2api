@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ const (
 	comboTestAlias   = "work-assistant"
 	comboTestModelA  = "claude-opus-4-5"
 	comboTestModelB  = "claude-opus-4-7"
+	comboTestAliasA  = "vendor-text-model"
 	comboTestGroupA  = int64(5101)
 	comboTestGroupB  = int64(5102)
 	comboTestAccount = int64(100)
@@ -37,6 +39,7 @@ type comboTestCall struct {
 	model     string
 	effort    string
 	system    string
+	body      string
 }
 
 type comboTestUpstream struct {
@@ -63,6 +66,7 @@ func (u *comboTestUpstream) serve(req *http.Request, accountID int64) *http.Resp
 		model:     gjson.GetBytes(body, "model").String(),
 		effort:    gjson.GetBytes(body, "output_config.effort").String(),
 		system:    gjson.GetBytes(body, "system").Raw,
+		body:      string(body),
 	}
 	u.mu.Lock()
 	u.calls = append(u.calls, call)
@@ -193,6 +197,7 @@ type comboTestGateway struct {
 	upstream *comboTestUpstream
 	repo     *comboTestRepo
 	groups   *comboTestGroupRepo
+	accounts *compositeDispatchAccountRepo
 }
 
 func newComboTestGateway(t *testing.T, script func(call comboTestCall, nth int) (int, string)) *comboTestGateway {
@@ -270,7 +275,7 @@ func newComboTestGateway(t *testing.T, script func(call comboTestCall, nth int) 
 		c.Set(string(servermiddleware.ContextKeyUser), servermiddleware.AuthSubject{UserID: user.ID, Concurrency: 1})
 		c.Next()
 	}), nil, nil, nil, nil, resolver, cfg)
-	return &comboTestGateway{router: router, upstream: upstream, repo: repo, groups: groups}
+	return &comboTestGateway{router: router, upstream: upstream, repo: repo, groups: groups, accounts: accounts}
 }
 
 func (g *comboTestGateway) post(path, body string) *httptest.ResponseRecorder {
@@ -474,4 +479,88 @@ func TestComboLeavesOrdinaryModelsOnTheirExistingPath(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Len(t, gateway.upstream.snapshot(), 1)
 	require.Empty(t, gateway.repo.events)
+}
+
+func TestComboManualImageSettingDecidesTheRoute(t *testing.T) {
+	image := `{"model":"` + comboTestAlias + `","max_tokens":64,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}`
+	for _, test := range []struct{ first, want string }{
+		{service.ComboCapabilityAuto, comboTestModelB},
+		{service.ComboCapabilityYes, comboTestAliasA},
+		{service.ComboCapabilityNo, comboTestModelB},
+	} {
+		t.Run(test.first, func(t *testing.T) {
+			gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusOK, "answer" })
+			gateway.accounts.accounts[0].Credentials["model_mapping"] = map[string]any{comboTestAliasA: comboTestAliasA}
+			gateway.repo.edit(func(combo *service.ComboModel) {
+				combo.Targets[0].ModelID = comboTestAliasA
+				combo.Targets[0].VisionMode = test.first
+			})
+			response := gateway.post("/v1/messages", image)
+
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			calls := gateway.upstream.snapshot()
+			require.Len(t, calls, 1)
+			require.Equal(t, test.want, calls[0].model)
+			require.Contains(t, calls[0].body, "iVBORw0KGgo=")
+		})
+	}
+}
+
+func TestComboForwardsVideoIntactOrSkipsTheModel(t *testing.T) {
+	const videoURL = "https://media.test/clip.mp4"
+	bodies := []struct{ path, body string }{
+		{"/v1/messages", `{"model":"` + comboTestAlias + `","max_tokens":64,"messages":[{"role":"user","content":[{"type":"video","source":{"type":"url","url":"` + videoURL + `"}},{"type":"text","text":"hi"}]}]}`},
+		{"/v1/chat/completions", `{"model":"` + comboTestAlias + `","messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"` + videoURL + `"}},{"type":"text","text":"hi"}]}]}`},
+		{"/v1/responses", `{"model":"` + comboTestAlias + `","input":[{"role":"user","content":[{"type":"input_video","video_url":"` + videoURL + `"},{"type":"input_text","text":"hi"}]}]}`},
+	}
+	for _, test := range []struct {
+		name        string
+		platform    string
+		credentials map[string]any
+		extra       map[string]any
+		forwards    []string
+	}{
+		{name: "anthropic", platform: service.PlatformAnthropic, forwards: []string{"/v1/messages"}},
+		{name: "openai chat", platform: service.PlatformOpenAI, extra: map[string]any{"openai_responses_mode": "force_chat_completions"}, forwards: []string{"/v1/chat/completions"}},
+		{name: "openai responses", platform: service.PlatformOpenAI, extra: map[string]any{"openai_responses_mode": "force_responses"}, forwards: []string{"/v1/responses"}},
+		{name: "kimi adaptive", platform: service.PlatformKimi, credentials: map[string]any{"api_protocol": "adaptive"}, forwards: []string{"/v1/messages", "/v1/chat/completions", "/v1/responses"}},
+		{name: "kimi anthropic", platform: service.PlatformKimi, credentials: map[string]any{"api_protocol": "anthropic"}, forwards: []string{"/v1/messages"}},
+		{name: "zhipu chat", platform: service.PlatformZhipu, credentials: map[string]any{"api_protocol": "chat_completions"}, forwards: []string{"/v1/chat/completions"}},
+		{name: "experiential adaptive", platform: service.PlatformExperiential, credentials: map[string]any{"api_protocol": "adaptive"}, forwards: []string{"/v1/messages", "/v1/chat/completions", "/v1/responses"}},
+		{name: "opencode by model", platform: service.PlatformOpenCodeGo},
+		{name: "gemini", platform: service.PlatformGemini},
+	} {
+		for _, request := range bodies {
+			t.Run(test.name+" "+request.path, func(t *testing.T) {
+				gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusBadRequest, "refused" })
+				gateway.groups.groups[comboTestGroupA].Platform = test.platform
+				account := &gateway.accounts.accounts[0]
+				account.Platform, account.Extra = test.platform, test.extra
+				for key, value := range test.credentials {
+					account.Credentials[key] = value
+				}
+				if test.credentials["api_protocol"] == "adaptive" {
+					delete(account.Credentials, "base_url")
+				}
+				gateway.repo.edit(func(combo *service.ComboModel) {
+					combo.AllowVideoRead = true
+					combo.Targets = combo.Targets[:1]
+					combo.Targets[0].VideoMode = service.ComboCapabilityYes
+				})
+				response := gateway.post(request.path, request.body)
+
+				calls := gateway.upstream.snapshot()
+				if !slices.Contains(test.forwards, request.path) {
+					require.Equal(t, http.StatusBadRequest, response.Code)
+					require.Contains(t, response.Body.String(), "can read video")
+					require.Empty(t, calls)
+					return
+				}
+				require.NotEmpty(t, calls, response.Body.String())
+				for _, call := range calls {
+					require.Contains(t, call.body, videoURL)
+				}
+			})
+		}
+	}
 }

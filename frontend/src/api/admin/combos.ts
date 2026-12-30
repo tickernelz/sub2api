@@ -4,9 +4,16 @@ export type ComboStatus = 'draft' | 'active' | 'disabled'
 export type ComboEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type ComboEndpoint = 'messages' | 'count_tokens' | 'chat_completions' | 'responses'
 
-export interface ComboTargetInput {
+export type ComboCapabilityMode = 'auto' | 'yes' | 'no'
+
+export interface ComboTargetRef {
   group_id: number
   model_id: string
+}
+
+export interface ComboTargetInput extends ComboTargetRef {
+  vision_mode: ComboCapabilityMode
+  video_mode: ComboCapabilityMode
 }
 
 export interface ComboTarget extends ComboTargetInput {
@@ -76,10 +83,8 @@ export interface ComboPreviewRequest {
   requested_effort: ComboEffort | ''
 }
 
-export interface ComboPreviewRow {
+export interface ComboPreviewRow extends ComboTargetRef {
   position: number
-  group_id: number
-  model_id: string
   platform: string
   state: 'selected' | 'fallback' | 'skipped'
   order: number
@@ -88,6 +93,8 @@ export interface ComboPreviewRow {
   total_accounts: number
   supports_vision: boolean
   supports_video_read: boolean
+  video_endpoints: ComboEndpoint[]
+  video_paths: ComboEndpoint[]
   effort_levels: string[]
   target_effort: string
   effective_effort: string
@@ -105,7 +112,7 @@ export interface ComboPreview {
 
 export type ComboDiagnosticsPeriod = '1h' | '24h' | '7d'
 
-export interface ComboTargetMetrics extends ComboTargetInput {
+export interface ComboTargetMetrics extends ComboTargetRef {
   position: number
   attempts: number
   successes: number
@@ -123,7 +130,7 @@ export interface ComboTargetMetrics extends ComboTargetInput {
   advice?: 'errors' | 'latency'
 }
 
-export interface ComboAttemptError extends ComboTargetInput {
+export interface ComboAttemptError extends ComboTargetRef {
   id: number
   error_class: string
   duration_ms: number

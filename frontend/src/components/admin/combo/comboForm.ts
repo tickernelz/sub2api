@@ -5,7 +5,8 @@ import type {
   ComboPayload,
   ComboPreviewRequest,
   ComboStatus,
-  ComboTargetInput
+  ComboTargetInput,
+  ComboTargetRef
 } from '@/api/admin/combos'
 
 export const COMBO_EFFORTS: ComboEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
@@ -66,7 +67,7 @@ export function comboFormFrom(combo: ComboModel): ComboForm {
     systemInstruction: combo.system_instruction,
     scopeAllGroups: combo.scope_all_groups,
     accessGroupIds: [...(combo.access_group_ids ?? [])],
-    targets: (combo.targets ?? []).map(({ group_id, model_id }) => ({ group_id, model_id }))
+    targets: (combo.targets ?? []).map(comboTargetInput)
   }
 }
 
@@ -82,7 +83,7 @@ export function comboPayloadFrom(form: ComboForm, revision?: number): ComboPaylo
     system_instruction: form.systemInstruction,
     scope_all_groups: form.scopeAllGroups,
     access_group_ids: form.scopeAllGroups ? [] : [...form.accessGroupIds],
-    targets: form.targets.map(({ group_id, model_id }) => ({ group_id, model_id })),
+    targets: form.targets.map(comboTargetInput),
     ...(revision === undefined ? {} : { revision })
   }
 }
@@ -95,7 +96,7 @@ export function comboPreviewRequestFrom(form: ComboForm, options: ComboPreviewOp
     allow_video_read: form.allowVideoRead,
     scope_all_groups: scopeAllGroups,
     access_group_ids: scopeAllGroups ? [] : [...form.accessGroupIds],
-    targets: form.targets.map(({ group_id, model_id }) => ({ group_id, model_id })),
+    targets: form.targets.map(comboTargetInput),
     endpoint: options.endpoint,
     has_image: options.media === 'image' || options.media === 'image_video',
     has_video: options.media === 'video' || options.media === 'image_video',
@@ -103,7 +104,11 @@ export function comboPreviewRequestFrom(form: ComboForm, options: ComboPreviewOp
   }
 }
 
-export function comboTargetKey(target: ComboTargetInput): string {
+export function comboTargetInput({ group_id, model_id, vision_mode, video_mode }: ComboTargetInput): ComboTargetInput {
+  return { group_id, model_id, vision_mode, video_mode }
+}
+
+export function comboTargetKey(target: ComboTargetRef): string {
   return `${target.group_id}|${target.model_id.trim().toLowerCase()}`
 }
 

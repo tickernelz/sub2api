@@ -42,12 +42,12 @@ func comboTestCandidates() map[ComboTargetKey]ComboTargetCandidate {
 			EffortLevels:   []string{"low", "medium", "high", "xhigh", "max"},
 		},
 		{GroupID: 103, ModelID: "video-model"}: {
-			Target:            ComboTarget{ID: 3, Position: 3, GroupID: 103, ModelID: "video-model"},
-			GroupPlatform:     PlatformOpenAI,
-			ReadyAccounts:     2,
-			SupportsVision:    true,
-			SupportsVideoRead: true,
-			EffortLevels:      []string{"minimal", "low", "medium", "high", "xhigh", "max"},
+			Target:         ComboTarget{ID: 3, Position: 3, GroupID: 103, ModelID: "video-model"},
+			GroupPlatform:  PlatformOpenAI,
+			ReadyAccounts:  2,
+			SupportsVision: true,
+			VideoEndpoints: []string{CompositeRouteEndpointMessages},
+			EffortLevels:   []string{"minimal", "low", "medium", "high", "xhigh", "max"},
 		},
 	}
 }
@@ -283,4 +283,20 @@ func TestComboEffortLevelsForTarget(t *testing.T) {
 
 	unknown := ComboEffortLevelsForTarget(PlatformOpenAI, "some-unknown-model", CompositeRouteEndpointResponses)
 	require.Nil(t, unknown)
+}
+
+func TestResolveComboPlanExplainsVideoOnAnotherAPI(t *testing.T) {
+	plan := ResolveComboPlan(comboTestModel(), ComboRequest{AccessGroupID: 11, Endpoint: CompositeRouteEndpointChatCompletions, HasVideo: true}, comboTestCandidates(), time.Now())
+	require.Empty(t, plan.Entries)
+	require.Equal(t, ComboSkipReasonVideoEndpoint, plan.Skipped[len(plan.Skipped)-1].Reason)
+}
+
+func TestValidateComboModelNormalizesCapabilityModes(t *testing.T) {
+	combo := comboTestModel()
+	combo.Targets[1].VisionMode = " YES "
+	require.NoError(t, ValidateComboModel(combo))
+	require.Equal(t, ComboCapabilityYes, combo.Targets[1].VisionMode)
+	require.Equal(t, ComboCapabilityAuto, combo.Targets[0].VideoMode)
+	combo.Targets[0].VideoMode = "sometimes"
+	require.ErrorIs(t, ValidateComboModel(combo), ErrComboInvalid)
 }
