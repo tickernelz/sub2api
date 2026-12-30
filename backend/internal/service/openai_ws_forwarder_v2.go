@@ -676,6 +676,10 @@ readLoop:
 			}
 		case "response.incomplete":
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
+		default:
+			if IsOpenAIRefusalStreamEvent(eventType, message) {
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
+			}
 		}
 		if isOpenAIWSInvalidPromptObservableEvent(eventType) {
 			s.recordOpenAIWSInvalidPrompt(c, account, false, lease.HandshakeHeader("x-request-id"), message)
