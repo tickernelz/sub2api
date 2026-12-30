@@ -130,20 +130,6 @@ func TestHandleUpstreamError_KimiEngineOverloadedWithExhaustedSnapshotKeepsWindo
 		"an exhausted window must keep the window cooldown")
 }
 
-// 快照显示窗口已耗尽时，即使文案是限频，也仍然冷却到窗口重置点（护栏）。
-func TestHandleUpstreamError_ZhipuFrequency429WithExhaustedSnapshotKeepsWindowCooldown(t *testing.T) {
-	repo := &rateLimitAccountRepoStub{}
-	service := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
-	account := newZhipuCodingPlanAccount(100, 40, 2*time.Hour)
-
-	runZhipu429(service, account, zhipuFrequencyLimitedBody)
-
-	require.Equal(t, 0, repo.setErrorCalls)
-	require.Equal(t, 1, repo.rateLimitedCalls)
-	require.True(t, repo.lastRateLimitedAt.After(time.Now().Add(time.Hour)),
-		"exhausted snapshot must keep cooling down to the window reset")
-}
-
 // 额度类文案（即使同时出现"速率限制"字样）不降级，仍按窗口冷却。
 func TestHandleUpstreamError_ZhipuQuotaWorded429KeepsWindowCooldown(t *testing.T) {
 	repo := &rateLimitAccountRepoStub{}

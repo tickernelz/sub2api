@@ -433,6 +433,16 @@ cd ../frontend && ./node_modules/.bin/vitest run src/components/account/__tests_
 - After an upstream change to `graceful/`, rehearse on a throwaway stack: an open stream must finish across the switch, and recreating the container must cut it.
 - Keep every migration compatible with the previous release, because both versions run against the same database during the drain.
 
+### P. Z.AI (platform `zhipu`) 429 scope
+
+Z.AI limits request rate and concurrency per model, while the 5-hour and weekly plan credits are one pool shared by every model.
+
+- `applyZhipuReactive429` (`backend/internal/service/ratelimit_cn_zhipu_429.go`) cools the whole account only for an exhausted plan quota (codes 1308, 1310, 1316-1321 or quota wording) or an empty balance. Every other 429, such as 1302 `Rate limit reached for requests`, cools the (account, model) pair for the configured 429 cooldown.
+- A 429 that does not report an exhausted quota never uses the quota snapshot, whatever the snapshot usage is.
+- `parseZhipuQuotaResetTime` reads the reset time from both the Chinese and the English wording; both are UTC+8.
+
+Verification: `cd backend && go test -tags=unit ./internal/service/ -run 'Zai|Zhipu' -count=1`
+
 ### Retired fork features
 
 Features removed because upstream now ships an equivalent with the same behavior:
@@ -470,7 +480,20 @@ The upstream `.gitignore` ignores `AGENTS.md` (line 130) and `CLAUDE.md`. This f
 
 ## 4. Safe upstream synchronization
 
-Use a full rewrite from upstream rather than `git merge wei-shaw/main`. Large upstream refactors make broad merges prone to duplicate declarations, stale file bodies, and broken wiring.
+Default: merge `wei-shaw/main` into a branch cut from `origin/main` and ship it through a pull request. Feature work reaches `main` through merge commits, so a merge keeps that history and never needs a force push. Count the conflicts first:
+
+```bash
+git fetch wei-shaw
+git merge-tree --write-tree --name-only origin/main wei-shaw/main
+```
+
+Resolve every conflict by keeping the upstream structure and re-applying the fork behavior from section 2. A clean auto-merge is not proof, so before running the gates also check:
+
+- fork-only code that builds or inspects an upstream type (`OpenAIForwardResult`, `apicompat.ChatDelta`) handles the fields upstream added;
+- the call counts of entry B;
+- a migration number used on both sides is safe, because the runner tracks file names.
+
+Fall back to the full rewrite below only when an upstream refactor makes the merge unreadable.
 
 The following procedure is a maintainer runbook; do not execute destructive steps without explicit authorization for the current task.
 

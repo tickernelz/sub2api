@@ -133,6 +133,7 @@ var modelRateLimitDiagnosticReasonPrefixes = []string{
 	experientialForbiddenModelReason,
 	commandCodeSpendLimitReason,
 	bedrockThrottlingReason,
+	zhipuModelRateLimitReason,
 }
 
 // normalizeModelRateLimitDiagnosticReason 把持久化 reason 收敛到受控集合：
