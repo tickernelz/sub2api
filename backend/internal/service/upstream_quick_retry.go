@@ -25,6 +25,7 @@ type upstreamQuickRetryPendingKey struct{}
 // ForwardWithUpstreamQuickRetry replays forward on the same account after an upstream-side failure that produced no client output.
 func ForwardWithUpstreamQuickRetry[T any](ctx context.Context, c *gin.Context, account *Account, forward func(context.Context) (*T, error)) (*T, error) {
 	defer setUpstreamQuickRetryAvailable(c, false)
+	var lastErr error
 	for {
 		pending := upstreamQuickRetriesRemaining(c, account) > 0
 		setUpstreamQuickRetryAvailable(c, pending)
@@ -34,12 +35,17 @@ func ForwardWithUpstreamQuickRetry[T any](ctx context.Context, c *gin.Context, a
 		}
 		sizeBefore := OpenAICompactKeepaliveAdjustedWrittenSize(c)
 		result, err := forward(attemptCtx)
+		var failoverErr *UpstreamFailoverError
+		if lastErr != nil && errors.As(err, &failoverErr) && failoverErr.IsCredentialFailure() {
+			return result, lastErr
+		}
 		if err == nil || !pending || !upstreamQuickRetryAllowed(err) ||
 			OpenAICompactKeepaliveAdjustedWrittenSize(c) != sizeBefore ||
 			upstreamQuickRetriesRemaining(c, account) <= 0 ||
 			ctx.Err() != nil || c.Request.Context().Err() != nil {
 			return result, err
 		}
+		lastErr = err
 		noteUpstreamQuickRetry(c, account)
 		retry := upstreamQuickRetryMax - upstreamQuickRetriesRemaining(c, account)
 		logger.FromContext(ctx).Warn("gateway.upstream_quick_retry",
@@ -172,4 +178,8 @@ func pendingUpstreamQuickRetryError(c *gin.Context, body []byte) error {
 		return nil
 	}
 	return &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: body}
+}
+
+func geminiSameAccountRetryAllowed(account *Account, statusCode int, body []byte) bool {
+	return statusCode != http.StatusTooManyRequests || (account.IsVertexServiceAccount() && isVertexSharedCapacity429(body))
 }

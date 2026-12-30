@@ -255,9 +255,9 @@ func TestClaudeCodeOnlyFallback_ExplicitCompositeRouteSecondAttemptFailoverSucce
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	calls := gwUpstream.snapshot()
-	require.Len(t, calls, 2, "must try acc1 (429) then fail over to acc2 using rewritten UpstreamModel")
+	require.Len(t, calls, 4, "must exhaust acc1 (500) then fail over to acc2 using rewritten UpstreamModel")
 	require.Equal(t, acc1.ID, calls[0].AccountID)
-	require.Equal(t, acc2.ID, calls[1].AccountID)
+	require.Equal(t, acc2.ID, calls[3].AccountID)
 }
 
 // P1-5 回归：ResponsesWebSocket 在 composite 组模型解析为跨平台账号池（如 ["deepseek", "openai"]

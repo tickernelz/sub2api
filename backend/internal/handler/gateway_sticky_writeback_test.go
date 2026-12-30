@@ -339,9 +339,9 @@ func TestGatewayMessagesStickyWritebackAfterForward(t *testing.T) {
 
 				h.Messages(c)
 
-				require.Equal(t, wantCalls, len(upstream.seen))
+				require.Len(t, slices.Compact(slices.Clone(upstream.seen)), wantCalls)
 				if tt.wantSeen != nil {
-					require.Equal(t, tt.wantSeen, upstream.seen)
+					require.Equal(t, tt.wantSeen, slices.Compact(slices.Clone(upstream.seen)))
 				} else {
 					require.Equal(t, servedID, upstream.seen[len(upstream.seen)-1])
 				}

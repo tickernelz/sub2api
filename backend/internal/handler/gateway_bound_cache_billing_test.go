@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,7 +121,7 @@ func TestGatewayMessagesForceCacheBillingFollowsServingAccount(t *testing.T) {
 			h.Messages(c)
 
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			require.Equal(t, tt.wantSeen, upstream.seen)
+			require.Equal(t, tt.wantSeen, slices.Compact(slices.Clone(upstream.seen)))
 			logs := usageRepo.snapshot()
 			require.Len(t, logs, 1)
 			require.Equal(t, tt.wantSeen[len(tt.wantSeen)-1], logs[0].AccountID)

@@ -844,7 +844,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
 			retryAttempt := attempt - signatureRetryStage
-			if retryAttempt < maxAttempts && resp.StatusCode != http.StatusTooManyRequests {
+			if retryAttempt < maxAttempts && geminiSameAccountRetryAllowed(account, resp.StatusCode, respBody) {
 				noteUpstreamQuickRetry(c, account)
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
@@ -1362,7 +1362,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			if resp.StatusCode == 429 {
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
-			if attempt < maxAttempts && resp.StatusCode != http.StatusTooManyRequests {
+			if attempt < maxAttempts && geminiSameAccountRetryAllowed(account, resp.StatusCode, respBody) {
 				noteUpstreamQuickRetry(c, account)
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {

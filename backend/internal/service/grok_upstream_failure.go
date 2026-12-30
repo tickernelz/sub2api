@@ -600,6 +600,9 @@ func (s *OpenAIGatewayService) applyGrokUpstreamFailureDecision(
 		// the handler only invokes this for non-RateLimit classes.
 		return false
 	case GrokFailureServer:
+		if upstreamQuickRetryPending(ctx) {
+			return true
+		}
 		reason = "grok upstream temporary error"
 	case GrokFailureCompatibility:
 		// Deliberately no account mutation. The caller uses ShouldFailover to

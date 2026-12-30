@@ -180,7 +180,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 			if resp.StatusCode == http.StatusTooManyRequests {
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
-			if attempt < maxAttempts && resp.StatusCode != http.StatusTooManyRequests {
+			if attempt < maxAttempts && geminiSameAccountRetryAllowed(account, resp.StatusCode, respBody) {
 				noteUpstreamQuickRetry(c, account)
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
