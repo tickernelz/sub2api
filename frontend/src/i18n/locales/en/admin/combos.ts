@@ -59,8 +59,27 @@ export default {
       no: 'no',
       unknown: 'unknown',
       automatic: '{value} (automatic)',
-      manual: '{value} (manual)',
+      matched: '{value} (matched)',
+      manual: '{value} (custom)',
       modes: { auto: 'Automatic', yes: 'Yes', no: 'No' }
+    },
+    details: {
+      matched: 'Model details from {model}',
+      matchedByHand: 'Matched by hand with {model}',
+      builtIn: 'Model details',
+      unmatched: 'No details found for {models}. Match the model or set its effort levels.',
+      match: 'Match with a known model',
+      matchFor: 'Known model for {model}',
+      matchAuto: 'Match automatically',
+      search: 'Search by model or provider',
+      source: 'Effort, images and video follow the public models.dev list.',
+      updated: 'From models.dev, updated {time}.',
+      unavailable: 'The models.dev list has not been downloaded yet.',
+      searchFailed: 'Could not search the model list.',
+      effort: 'Effort levels',
+      effortCustom: 'Set the levels myself',
+      effortCustomHint: 'Only the checked levels are sent. Leave all unchecked if the model has no effort setting.',
+      effortAutoHint: 'Follows the matched model.'
     },
     editor: {
       createTitle: 'Create combo',
@@ -101,7 +120,8 @@ export default {
       readsVideoFor: '{model} reads video',
       videoThrough: 'Video reaches this model through {apis}.',
       videoNoPath: 'Video cannot reach this model with its current accounts, so it is skipped for video.',
-      effortUpTo: 'Effort up to {level}',
+      effortLevels: 'Effort: {levels}',
+      effortUnknown: 'Effort: not known',
       effortNone: 'No effort control',
       behavior: 'Behavior',
       allowVision: 'Accept images',
@@ -144,6 +164,7 @@ export default {
       skipped: 'Skipped: {reason}',
       effortExact: 'Effort {effective}',
       effortAdapted: 'Effort {target} → {effective}, the highest this model supports',
+      effortUnknown: 'Effort {target} is not sent because the levels of this model are not known',
       effortOmitted: 'Effort {target} is not sent because this model does not support it'
     },
     reasons: {

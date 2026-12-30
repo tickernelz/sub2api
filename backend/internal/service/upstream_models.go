@@ -23,6 +23,7 @@ const (
 	upstreamModelsBodyLimit             int64 = 8 << 20
 	modelsDevRegistryURL                      = "https://models.dev/api.json"
 	modelsDevRegistryTTL                      = 6 * time.Hour
+	modelsDevRegistryBodyLimit          int64 = 64 << 20
 	UpstreamModelMetadataExtraKey             = "upstream_model_metadata"
 	UpstreamModelMetadataIncompleteCode       = "upstream_model_metadata_incomplete"
 	UpstreamModelMetadataPartialCode          = "upstream_model_metadata_partial"
@@ -88,6 +89,7 @@ type modelsDevModel struct {
 	ReasoningOptions []modelsDevReasoningOption `json:"reasoning_options"`
 	Modalities       modelsDevModalities        `json:"modalities"`
 	Limit            modelsDevLimit             `json:"limit"`
+	CanonicalModelID string                     `json:"canonical_model_id"`
 }
 
 type modelsDevReasoningOption struct {
@@ -581,6 +583,9 @@ func (s *AccountTestService) fetchModelsDevMetadata(
 }
 
 func (s *AccountTestService) fetchModelsDevRegistry(ctx context.Context, account *Account) (map[string]modelsDevProvider, error) {
+	if shared := s.modelRegistry.current(); shared != nil {
+		return shared.providers, nil
+	}
 	now := time.Now()
 	s.modelMetadataRegistryMu.Lock()
 	if len(s.modelMetadataRegistry) > 0 && now.Sub(s.modelMetadataRegistryAt) < modelsDevRegistryTTL {
@@ -603,12 +608,12 @@ func (s *AccountTestService) fetchModelsDevRegistry(ctx context.Context, account
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, fmt.Errorf("model metadata registry returned HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, upstreamModelsBodyLimit+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, modelsDevRegistryBodyLimit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(body)) > upstreamModelsBodyLimit {
-		return nil, fmt.Errorf("model metadata registry response exceeds %d bytes", upstreamModelsBodyLimit)
+	if int64(len(body)) > modelsDevRegistryBodyLimit {
+		return nil, fmt.Errorf("model metadata registry response exceeds %d bytes", modelsDevRegistryBodyLimit)
 	}
 	var registry map[string]modelsDevProvider
 	if err := json.Unmarshal(body, &registry); err != nil {
@@ -718,7 +723,7 @@ func matchModelsDevProviderByAPIURL(registry map[string]modelsDevProvider, accou
 			!strings.HasPrefix(providerBaseURL, accountBaseURL+"/") {
 			continue
 		}
-		if len(providerBaseURL) > bestScore {
+		if len(providerBaseURL) > bestScore || len(providerBaseURL) == bestScore && provider.ID < best.ID {
 			best = provider
 			bestScore = len(providerBaseURL)
 		}

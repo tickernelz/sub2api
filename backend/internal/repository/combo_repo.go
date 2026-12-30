@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 type comboRepository struct {
@@ -154,14 +155,14 @@ WHERE combo_key = $1 AND deleted_at IS NULL`, comboKey))
 	}
 
 	targetRows, err := tx.QueryContext(ctx, `
-SELECT id, combo_id, position, group_id, model_id, vision_mode, video_mode, created_at, updated_at
+SELECT id, combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, created_at, updated_at
 FROM combo_model_targets WHERE combo_id = $1 ORDER BY position`, combo.ID)
 	if err != nil {
 		return nil, err
 	}
 	for targetRows.Next() {
 		var target service.ComboTarget
-		if err := targetRows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.VisionMode, &target.VideoMode, &target.CreatedAt, &target.UpdatedAt); err != nil {
+		if err := targetRows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.VisionMode, &target.VideoMode, &target.RegistryModel, pq.Array(&target.EffortLevels), &target.CreatedAt, &target.UpdatedAt); err != nil {
 			_ = targetRows.Close()
 			return nil, err
 		}
@@ -217,7 +218,7 @@ func (r *comboRepository) hydrate(ctx context.Context, combo *service.ComboModel
 
 func (r *comboRepository) targetsByComboID(ctx context.Context, comboID *int64) (map[int64][]service.ComboTarget, error) {
 	query := `
-SELECT id, combo_id, position, group_id, model_id, vision_mode, video_mode, created_at, updated_at
+SELECT id, combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, created_at, updated_at
 FROM combo_model_targets`
 	var (
 		rows *sql.Rows
@@ -236,7 +237,7 @@ FROM combo_model_targets`
 	out := make(map[int64][]service.ComboTarget)
 	for rows.Next() {
 		var target service.ComboTarget
-		if err := rows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.VisionMode, &target.VideoMode, &target.CreatedAt, &target.UpdatedAt); err != nil {
+		if err := rows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.VisionMode, &target.VideoMode, &target.RegistryModel, pq.Array(&target.EffortLevels), &target.CreatedAt, &target.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out[target.ComboID] = append(out[target.ComboID], target)
@@ -310,8 +311,8 @@ func insertComboChildren(ctx context.Context, tx *sql.Tx, comboID int64, combo *
 			position = i + 1
 		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO combo_model_targets (combo_id, position, group_id, model_id, vision_mode, video_mode)
-VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,''),'auto'),COALESCE(NULLIF($6,''),'auto'))`, comboID, position, target.GroupID, target.ModelID, target.VisionMode, target.VideoMode); err != nil {
+INSERT INTO combo_model_targets (combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels)
+VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,''),'auto'),COALESCE(NULLIF($6,''),'auto'),$7,$8)`, comboID, position, target.GroupID, target.ModelID, target.VisionMode, target.VideoMode, target.RegistryModel, pq.Array(target.EffortLevels)); err != nil {
 			return translatePersistenceError(err, nil, service.ErrComboInvalid)
 		}
 	}

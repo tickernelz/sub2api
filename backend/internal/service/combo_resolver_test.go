@@ -272,19 +272,6 @@ func TestComboEndpointSupportsTargetPlatform(t *testing.T) {
 	require.False(t, ComboEndpointSupportsTargetPlatform("unknown-platform", CompositeRouteEndpointMessages))
 }
 
-func TestComboEffortLevelsForTarget(t *testing.T) {
-	anthropicLevels := ComboEffortLevelsForTarget(PlatformAnthropic, "claude-opus-4-7", CompositeRouteEndpointMessages)
-	require.Contains(t, anthropicLevels, "max")
-	require.NotContains(t, anthropicLevels, "minimal")
-
-	openAILevels := ComboEffortLevelsForTarget(PlatformOpenAI, "gpt-5.4", CompositeRouteEndpointResponses)
-	require.NotEmpty(t, openAILevels)
-	require.NotContains(t, openAILevels, "max")
-
-	unknown := ComboEffortLevelsForTarget(PlatformOpenAI, "some-unknown-model", CompositeRouteEndpointResponses)
-	require.Nil(t, unknown)
-}
-
 func TestResolveComboPlanExplainsVideoOnAnotherAPI(t *testing.T) {
 	plan := ResolveComboPlan(comboTestModel(), ComboRequest{AccessGroupID: 11, Endpoint: CompositeRouteEndpointChatCompletions, HasVideo: true}, comboTestCandidates(), time.Now())
 	require.Empty(t, plan.Entries)

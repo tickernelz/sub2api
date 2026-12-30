@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -465,28 +466,17 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		InputModalities:                   []string{"text"},
 	}
 
+	preferredReasoningLevel := ""
 	// K3.1 Pro requires thinking; the generic "none" default is rejected upstream.
 	// Source: https://www.kimi.com/code/docs/kimi-code/models.html
 	if isKimiK31Model(modelID) {
-		defaultReasoningLevel := "high"
-		descriptor.DefaultReasoningLevel = &defaultReasoningLevel
-		descriptor.SupportedReasoningLevels = []configuredCodexReasoningLevel{
-			{Effort: "low", Description: configuredCodexReasoningLevelDescription("low")},
-			{Effort: "high", Description: configuredCodexReasoningLevelDescription("high")},
-			{Effort: "max", Description: configuredCodexReasoningLevelDescription("max")},
-		}
+		preferredReasoningLevel = "high"
 	}
 
 	if isDeepSeekCodexModel(modelID) {
-		defaultReasoningLevel := deepSeekDefaultReasoningEffort
+		preferredReasoningLevel = deepSeekDefaultReasoningEffort
 		descriptor.DisplayName = deepSeekCodexDisplayName(modelID)
 		descriptor.Description = "DeepSeek coding and reasoning model routed through Sub2API."
-		descriptor.DefaultReasoningLevel = &defaultReasoningLevel
-		descriptor.SupportedReasoningLevels = []configuredCodexReasoningLevel{
-			{Effort: "low", Description: "Fast responses with lighter reasoning"},
-			{Effort: "high", Description: "Greater reasoning depth for coding and agent tasks"},
-			{Effort: "max", Description: "Maximum reasoning depth for complex tasks"},
-		}
 		descriptor.SupportsParallelToolCalls = true
 		descriptor.ContextWindow = configuredCodexDeepSeekV4Context
 		descriptor.MaxContextWindow = configuredCodexDeepSeekV4Context
@@ -499,9 +489,7 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		descriptor.ContextWindow = grokCodexContextWindow(modelID)
 		descriptor.MaxContextWindow = descriptor.ContextWindow
 		if grokCodexSupportsReasoningEffort(modelID) {
-			defaultReasoningLevel := "high"
-			descriptor.DefaultReasoningLevel = &defaultReasoningLevel
-			descriptor.SupportedReasoningLevels = configuredCodexGrokReasoningLevels(modelID)
+			preferredReasoningLevel = "high"
 		}
 	}
 
@@ -513,13 +501,9 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		descriptor.DisplayName = claudeCodexDisplayName(modelID)
 		descriptor.Description = "Claude coding and reasoning model routed through Sub2API."
 		descriptor.SupportsParallelToolCalls = true
-		if levels := configuredCodexClaudeReasoningLevels(modelID); len(levels) > 0 {
-			defaultReasoningLevel := claudeCodexDefaultReasoningLevel(levels)
-			if claude.IsSonnet55(modelID) || claude.IsFable52(modelID) || claude.IsMythos52(modelID) {
-				defaultReasoningLevel = "high"
-			}
-			descriptor.DefaultReasoningLevel = &defaultReasoningLevel
-			descriptor.SupportedReasoningLevels = levels
+		preferredReasoningLevel = "medium"
+		if claude.IsSonnet55(modelID) || claude.IsFable52(modelID) || claude.IsMythos52(modelID) {
+			preferredReasoningLevel = "high"
 		}
 	}
 
@@ -529,12 +513,10 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		descriptor.SupportsParallelToolCalls = true
 		descriptor.ServiceTiers = configuredCodexServiceTiersForModel(modelID)
 		if isOpenAICodexReasoningGPTModel(modelID) {
-			defaultReasoningLevel := "medium"
+			preferredReasoningLevel = "medium"
 			if getNormalizedCodexModel(modelID) == "gpt-5.6-sol" || openai.IsGPT61SolModelSpelling(modelID) {
-				defaultReasoningLevel = "low"
+				preferredReasoningLevel = "low"
 			}
-			descriptor.DefaultReasoningLevel = &defaultReasoningLevel
-			descriptor.SupportedReasoningLevels = configuredCodexGPTReasoningLevels(modelID)
 			descriptor.DefaultReasoningSummary = "none"
 			descriptor.TruncationPolicy = configuredCodexTruncationPolicy{Mode: "tokens", Limit: configuredCodexToolOutputMaxTokens}
 			// GPT-6 Sol/Luna retain the existing 5.6 Codex window as an offline
@@ -559,6 +541,7 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		}
 	}
 
+	descriptor.applyCodexReasoningLevels(modelID, preferredReasoningLevel)
 	if openai.IsGPT61SolModelSpelling(modelID) {
 		if err := json.Unmarshal(openai.CodexGPT61SolMetadata, &descriptor); err != nil {
 			panic(err)
@@ -640,75 +623,46 @@ func configuredCodexSupportsUltrafastServiceTier(modelID string) bool {
 	return normalizeKnownOpenAICodexModel(modelID) == "gpt-5.6-sol"
 }
 
-func configuredCodexGrokReasoningLevels(modelID string) []configuredCodexReasoningLevel {
-	levels := []configuredCodexReasoningLevel{
-		{Effort: "low", Description: "Fast responses with lighter reasoning"},
-		{Effort: "medium", Description: "Balanced reasoning for most coding tasks"},
-		{Effort: "high", Description: "Greater reasoning depth for coding and agent tasks"},
-	}
-	if GrokSupportsXHighReasoningEffort(modelID) {
-		levels = append(levels, configuredCodexReasoningLevel{
-			Effort:      "xhigh",
-			Description: "Extra-high reasoning depth for difficult tasks",
-		})
-	}
-	return levels
+var codexModelRegistry atomic.Pointer[ModelRegistry]
+
+// SetCodexModelRegistry sets the registry that supplies reasoning levels to Codex model lists.
+func SetCodexModelRegistry(registry *ModelRegistry) {
+	codexModelRegistry.Store(registry)
 }
 
-func configuredCodexClaudeReasoningLevels(modelID string) []configuredCodexReasoningLevel {
-	descriptions := map[string]string{
-		"low":    "Fast responses with lighter reasoning",
-		"medium": "Balanced reasoning for most coding tasks",
-		"high":   "Greater reasoning depth for coding and agent tasks",
-		"xhigh":  "Extra-high reasoning depth for difficult tasks",
-		"max":    "Maximum reasoning depth for complex tasks",
+// applyCodexReasoningLevels lists the registry levels; a reasoning model the registry does not know advertises none, so clients send no effort.
+func (d *configuredCodexModelDescriptor) applyCodexReasoningLevels(modelID, preferred string) {
+	capabilities := codexModelRegistry.Load().Resolve(nil, modelID)
+	efforts := capabilities.EffortLevels
+	if len(efforts) == 0 {
+		if !capabilities.EffortKnown && preferred != "" {
+			d.DefaultReasoningLevel = nil
+			d.SupportedReasoningLevels = []configuredCodexReasoningLevel{}
+		}
+		return
 	}
-	levels := claude.EffortLevelsForModel(modelID)
-	out := make([]configuredCodexReasoningLevel, 0, len(levels))
-	for _, effort := range levels {
-		out = append(out, configuredCodexReasoningLevel{
-			Effort:      effort,
-			Description: descriptions[effort],
-		})
-	}
-	return out
-}
-
-func claudeCodexDefaultReasoningLevel(levels []configuredCodexReasoningLevel) string {
-	for _, preferred := range []string{"medium", "high", "low"} {
-		for _, level := range levels {
-			if level.Effort == preferred {
-				return preferred
-			}
+	if !slices.Contains(efforts, preferred) {
+		preferred = efforts[0]
+		if slices.Contains(efforts, ComboEffortHigh) {
+			preferred = ComboEffortHigh
 		}
 	}
-	if len(levels) == 0 {
-		return ""
+	if codexDelegatesAtUltra(modelID) {
+		efforts = append(slices.Clone(efforts), "ultra")
 	}
-	return levels[0].Effort
+	d.DefaultReasoningLevel = &preferred
+	d.SupportedReasoningLevels = make([]configuredCodexReasoningLevel, 0, len(efforts))
+	for _, effort := range efforts {
+		d.SupportedReasoningLevels = append(d.SupportedReasoningLevels, configuredCodexReasoningLevel{
+			Effort: effort, Description: configuredCodexReasoningLevelDescription(effort),
+		})
+	}
 }
 
-func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasoningLevel {
-	levels := []configuredCodexReasoningLevel{
-		{Effort: "low", Description: "Fast responses with lighter reasoning"},
-		{Effort: "medium", Description: "Balanced reasoning for most coding tasks"},
-		{Effort: "high", Description: "Greater reasoning depth for coding and agent tasks"},
-		{Effort: "xhigh", Description: "Extra-high reasoning depth for difficult tasks"},
-	}
+// codexDelegatesAtUltra marks models for which the Codex client offers its own task delegation mode, which no provider lists as an effort.
+func codexDelegatesAtUltra(modelID string) bool {
 	normalized := getNormalizedCodexModel(modelID)
-	if isOpenAIGPT56Model(modelID) || isOpenAIGPT6Model(modelID) {
-		levels = append(levels, configuredCodexReasoningLevel{
-			Effort:      "max",
-			Description: "Maximum reasoning depth for complex tasks",
-		})
-	}
-	if isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
-		levels = append(levels, configuredCodexReasoningLevel{
-			Effort:      "ultra",
-			Description: "Maximum reasoning with automatic task delegation",
-		})
-	}
-	return levels
+	return isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra"
 }
 
 // codexGPTIdentityPatterns match the GPT self-identification that the bundled

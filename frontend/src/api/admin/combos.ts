@@ -15,6 +15,8 @@ export interface ComboTargetRef {
 export interface ComboTargetInput extends ComboTargetRef {
   vision_mode: ComboCapabilityMode
   video_mode: ComboCapabilityMode
+  registry_model: string
+  effort_levels: ComboEffort[] | null
 }
 
 export interface ComboTarget extends ComboTargetInput {
@@ -96,7 +98,11 @@ export interface ComboPreviewRow extends ComboTargetRef {
   supports_video_read: boolean
   video_endpoints: ComboEndpoint[]
   video_paths: ComboEndpoint[]
-  effort_levels: string[]
+  effort_levels: ComboEffort[]
+  effort_known: boolean
+  vision_known: boolean
+  registry_models: string[]
+  unmatched_models: string[]
   target_effort: string
   effective_effort: string
   effort_omitted: boolean
@@ -166,6 +172,22 @@ export async function groupModels(groupId: number, model?: string): Promise<Comb
   return data
 }
 
+export interface ComboRegistryModel {
+  id: string
+  name: string
+  effort_known: boolean
+  effort_levels: ComboEffort[]
+  image: boolean | null
+  video: boolean | null
+}
+
+export async function searchRegistry(query: string): Promise<{ updated_at: string | null; models: ComboRegistryModel[] }> {
+  const { data } = await apiClient.get<{ updated_at: string | null; models: ComboRegistryModel[] }>('/admin/combos/registry', {
+    params: { q: query }
+  })
+  return data
+}
+
 export async function list(): Promise<ComboSummary[]> {
   const { data } = await apiClient.get<ComboSummary[] | null>('/admin/combos', {
     params: { include_inactive: true }
@@ -215,4 +237,4 @@ export async function diagnostics(
   return data
 }
 
-export default { list, get, create, update, setStatus, remove, preview, diagnostics, groupModels }
+export default { list, get, create, update, setStatus, remove, preview, diagnostics, groupModels, searchRegistry }

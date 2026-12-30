@@ -147,6 +147,7 @@ func registerComboRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		combos.POST("", h.Admin.Combo.Create)
 		combos.POST("/preview", h.Admin.Combo.Preview)
 		combos.GET("/models", h.Admin.Combo.GroupModels)
+		combos.GET("/registry", h.Admin.Combo.SearchModelRegistry)
 		combos.GET("/:id", h.Admin.Combo.Get)
 		combos.GET("/:id/diagnostics", h.Admin.Combo.Diagnostics)
 		combos.PUT("/:id", h.Admin.Combo.Update)

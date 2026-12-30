@@ -40,9 +40,21 @@ curl https://your-host/v1/chat/completions \
 
 - **Built-in instruction** is added to the client's own instructions and never replaces them.
 - **Images and video** are accepted only when the setting is on, and only models that can read the attachment are called.
-- **Reads images / Reads video** on each model decides whether it receives them. *Automatic* follows the upstream model behind the account mapping: the account's `image_input_models`, then synced model details, then the model name. Choose *Yes* or *No* when the detection is wrong.
+- **Reads images / Reads video** on each model decides whether it receives them. *Automatic* follows the account's `image_input_models`, then the model details below. Choose *Yes* or *No* to set it yourself.
 - **Video** is offered only for models whose accounts can pass it on unchanged, which needs the same API type on both sides. Other API types skip the model for video instead of dropping the attachment.
 - **Reasoning effort** follows `minimal < low < medium < high < xhigh < max`. Each model receives the highest level it supports without exceeding the requested one, calculated again for every attempt.
+
+### Model details
+
+Effort levels, images and video come from the public [models.dev](https://models.dev) list. The server keeps a copy in `pricing.data_dir` (`model_registry.json`), refreshes it every six hours and keeps using the last copy when the site is unreachable. Combos and Codex model lists take every effort level from it, GPT and Claude included.
+
+A model is matched by the name sent upstream, after account mapping:
+
+1. the entry of the account's own provider, found by base URL;
+2. the entry of the company that made the model;
+3. what at least 80% of the listed providers agree on.
+
+When several accounts serve a model, only the levels all of them accept are used. A name that matches nothing, or matches more than one model, is shown as not known and its effort is not sent. Open **Model details** on the row to match it with a listed model or to set the levels yourself. The labels show the source: automatic, matched or custom.
 
 ## Access and billing
 

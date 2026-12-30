@@ -125,6 +125,7 @@ func provideCleanup(
 	batchImageCleanup *service.BatchImageCleanupService,
 	batchImageWorker *service.BatchImageWorkerRuntime,
 	pricing *service.PricingService,
+	modelRegistry *service.ModelRegistry,
 	emailQueue *service.EmailQueueService,
 	billingCache *service.BillingCacheService,
 	usageRecordWorkerPool *service.UsageRecordWorkerPool,
@@ -179,6 +180,7 @@ func provideCleanup(
 		batchImageCleanup,
 		batchImageWorker,
 		pricing,
+		modelRegistry,
 		emailQueue,
 		billingCache,
 		usageRecordWorkerPool,
@@ -235,6 +237,7 @@ func provideAppLifecycle(
 	batchImageCleanup *service.BatchImageCleanupService,
 	batchImageWorker *service.BatchImageWorkerRuntime,
 	pricing *service.PricingService,
+	modelRegistry *service.ModelRegistry,
 	emailQueue *service.EmailQueueService,
 	billingCache *service.BillingCacheService,
 	usageRecordWorkerPool *service.UsageRecordWorkerPool,
@@ -539,6 +542,10 @@ func provideAppLifecycle(
 					if pricing != nil {
 						pricing.Stop()
 					}
+					return nil
+				}},
+				{"ModelRegistry", func() error {
+					modelRegistry.Stop()
 					return nil
 				}},
 				{"EmailQueueService", func() error {
