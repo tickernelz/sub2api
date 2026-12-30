@@ -249,6 +249,25 @@ docker compose up -d
 docker compose down -v
 ```
 
+### Upgrade without cutting open streams
+
+`docker compose up -d` recreates the container: the port is closed for a few seconds and every open stream is cut. To install a new image while the service keeps running:
+
+```bash
+./docker-hot-upgrade.sh -c sub2api -i weishaw/sub2api:latest
+```
+
+The script pulls the image, copies its binary and resources into the running container and signals the built-in supervisor. New requests go to the new worker as soon as it is ready, and the script returns at that point. The old worker finishes its open streams in the background, for at most `server.graceful_reload_timeout_seconds` (default 600).
+
+- If the new worker does not start, the previous binary is put back and keeps serving (exit code 1).
+- Exit code 3 means one side has no live switching, or the container runs with `SUB2API_NO_SUPERVISOR=1`; recreate the container instead.
+- To roll back, run it again with the previous image tag.
+- The supervisor process itself keeps its version until the container restarts.
+- `docker restart` keeps the installed version. Recreating the container uses the image, so keep the tag in the compose file on the installed version.
+- Both versions share the database while the old worker drains, so a release with a migration that drops or renames something the old version uses needs a planned restart.
+- `docker inspect` keeps showing the image the container was created from. Read the version with `docker exec sub2api /app/sub2api -version`.
+- Changes to the compose file, the environment or the base image still need `docker compose up -d`.
+
 ### Environment Variables
 
 | Variable | Required | Default | Description |
