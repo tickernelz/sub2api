@@ -4,6 +4,8 @@ A combo is one model name for clients, backed by an ordered list of group and mo
 
 Open **Combo Intelligence** in the admin menu to create one.
 
+When you add a model, the list shows which accounts in the group serve it, and `account → upstream model` when an account maps the name to another one. Accounts that are paused, limited or cooling down are marked. Search works with model, account and upstream names. Models no account can serve are left out; a typed name is checked the same way.
+
 ## How a request is routed
 
 1. The first model that is ready, allowed and able to read the request is used. Any eligible account in its group can serve it.

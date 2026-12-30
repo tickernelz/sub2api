@@ -1,4 +1,5 @@
 import { apiClient } from '../client'
+import type { GroupPlatform } from '@/types'
 
 export type ComboStatus = 'draft' | 'active' | 'disabled'
 export type ComboEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -144,6 +145,27 @@ export interface ComboDiagnostics {
   recent_errors: ComboAttemptError[]
 }
 
+export type ComboAccountStatus = 'ready' | 'paused' | 'expired' | 'rate_limited' | 'cooling_down' | 'quota_exceeded'
+
+export interface ComboModelAccount {
+  id: number
+  name: string
+  platform: GroupPlatform
+  upstream_model: string
+  status: ComboAccountStatus
+}
+
+export interface ComboGroupModel {
+  model_id: string
+  ready_accounts: number
+  accounts: ComboModelAccount[]
+}
+
+export async function groupModels(groupId: number, model?: string): Promise<ComboGroupModel[]> {
+  const { data } = await apiClient.get<ComboGroupModel[]>('/admin/combos/models', { params: { group_id: groupId, model } })
+  return data
+}
+
 export async function list(): Promise<ComboSummary[]> {
   const { data } = await apiClient.get<ComboSummary[] | null>('/admin/combos', {
     params: { include_inactive: true }
@@ -193,4 +215,4 @@ export async function diagnostics(
   return data
 }
 
-export default { list, get, create, update, setStatus, remove, preview, diagnostics }
+export default { list, get, create, update, setStatus, remove, preview, diagnostics, groupModels }

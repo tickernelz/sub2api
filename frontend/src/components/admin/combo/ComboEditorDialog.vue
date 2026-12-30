@@ -85,7 +85,12 @@
                 :disabled="!pickedGroupId"
                 :loading="modelsLoading"
                 :placeholder="modelsLoading ? t('admin.combos.preview.loading') : t('admin.combos.editor.modelPlaceholder')"
-              />
+              >
+                <template #option="{ option, selected }">
+                  <span v-if="option._creatable" class="select-option-label italic text-gray-500 dark:text-dark-300">{{ option.label }}</span>
+                  <ComboModelOption v-else :model="option.model as ComboGroupModel" :selected="selected" />
+                </template>
+              </Select>
             </div>
             <button type="button" class="btn btn-secondary" :disabled="!canAdd" data-test="combo-add-target" @click="addTarget">
               <Icon name="plus" size="sm" class="mr-1" />{{ t('admin.combos.editor.add') }}
@@ -93,6 +98,7 @@
           </div>
           <p v-if="modelsError" class="mt-2 text-xs text-red-600 dark:text-red-400">{{ modelsError }}</p>
           <p v-else-if="pickedDuplicate" class="mt-2 text-xs text-amber-700 dark:text-amber-400">{{ t('admin.combos.editor.duplicate') }}</p>
+          <ComboModelAccounts v-if="pickedEntry" :model="pickedEntry" />
           <p v-if="visibleErrors.targets" class="mt-2 text-xs text-red-600 dark:text-red-400">
             {{ t(`admin.combos.validation.${visibleErrors.targets}`) }}
           </p>
@@ -226,10 +232,11 @@ import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import combosAPI from '@/api/admin/combos'
-import type { ComboModel, ComboPreview, ComboStatus, ComboTargetMetrics } from '@/api/admin/combos'
-import groupsAPI from '@/api/admin/groups'
+import type { ComboGroupModel, ComboModel, ComboPreview, ComboStatus, ComboTargetMetrics } from '@/api/admin/combos'
 import type { AdminGroup } from '@/types'
 import { extractApiErrorCode, extractI18nErrorMessage } from '@/utils/apiError'
+import ComboModelAccounts from './ComboModelAccounts.vue'
+import ComboModelOption from './ComboModelOption.vue'
 import ComboPreviewPanel from './ComboPreviewPanel.vue'
 import ComboTargetList from './ComboTargetList.vue'
 import {
@@ -275,7 +282,8 @@ const confirmDiscard = ref(false)
 
 const pickedGroupId = ref<number | null>(null)
 const pickedModel = ref<string | null>(null)
-const models = ref<string[]>([])
+const models = ref<ComboGroupModel[]>([])
+const typedModel = ref<ComboGroupModel | null>(null)
 const modelsLoading = ref(false)
 const modelsError = ref('')
 
@@ -296,12 +304,17 @@ const dirty = computed(() => JSON.stringify(form.value) !== savedForm.value)
 const targetGroupOptions = computed(() =>
   props.groups.map((group) => ({ value: group.id, label: `${group.name} · ${group.platform}` }))
 )
+const pickedEntry = computed(() => models.value.find((item) => item.model_id === pickedModel.value) ?? typedModel.value)
 const modelOptions = computed(() => {
-  const options = models.value.map((model) => ({ value: model, label: model }))
-  if (pickedModel.value && !models.value.includes(pickedModel.value)) {
-    options.unshift({ value: pickedModel.value, label: pickedModel.value })
-  }
-  return options
+  const picked = pickedModel.value
+  const listed = !picked || models.value.some((item) => item.model_id === picked)
+  const items = listed ? models.value : [typedModel.value ?? { model_id: picked, ready_accounts: 0, accounts: [] }, ...models.value]
+  return items.map((model) => ({
+    value: model.model_id,
+    label: model.model_id,
+    description: model.accounts.map((account) => `${account.name} ${account.upstream_model}`).join(' '),
+    model
+  }))
 })
 const effortOptions = computed(() => [
   { value: '', label: t('admin.combos.editor.effortFromClient') },
@@ -468,14 +481,27 @@ watch(pickedGroupId, async (groupId) => {
   if (!groupId) return
   modelsLoading.value = true
   try {
-    const candidates = await groupsAPI.getModelAllowlistCandidates(groupId)
-    if (request === modelsRequest) models.value = candidates
+    const groupModels = await combosAPI.groupModels(groupId)
+    if (request === modelsRequest) models.value = groupModels
   } catch (error) {
     if (request === modelsRequest) {
       modelsError.value = extractI18nErrorMessage(error, t, 'admin.combos.errors', t('admin.combos.editor.modelsFailed'))
     }
   } finally {
     if (request === modelsRequest) modelsLoading.value = false
+  }
+})
+
+watch(pickedModel, async (model) => {
+  typedModel.value = null
+  const groupId = pickedGroupId.value
+  if (!groupId || !model || models.value.some((item) => item.model_id === model)) return
+  try {
+    const [match] = await combosAPI.groupModels(groupId, model)
+    if (pickedGroupId.value !== groupId || pickedModel.value !== model) return
+    typedModel.value = match ?? { model_id: model, ready_accounts: 0, accounts: [] }
+  } catch {
+    typedModel.value = null
   }
 })
 

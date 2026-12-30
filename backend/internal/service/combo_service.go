@@ -208,7 +208,7 @@ func (s *ComboService) countComboTargetAccounts(ctx context.Context, candidates 
 			accountsByGroup[groupID] = accounts
 		}
 		for i := range accounts {
-			if accounts[i].IsModelSupported(candidate.Target.ModelID) {
+			if comboAccountServesModel(candidate.Group, &accounts[i], candidate.Target.ModelID) {
 				candidate.TotalAccounts++
 			}
 		}

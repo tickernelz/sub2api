@@ -1,5 +1,5 @@
-import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as VueI18n from 'vue-i18n'
 import type { AdminGroup } from '@/types'
 import type { ComboModel, ComboPreviewRow, ComboTargetInput } from '@/api/admin/combos'
@@ -12,11 +12,11 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   preview: vi.fn(),
-  diagnostics: vi.fn()
+  diagnostics: vi.fn(),
+  groupModels: vi.fn()
 }))
 
 vi.mock('@/api/admin/combos', () => ({ default: api }))
-vi.mock('@/api/admin/groups', () => ({ default: { getModelAllowlistCandidates: vi.fn().mockResolvedValue([]) } }))
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof VueI18n>()),
   useI18n: () => ({
@@ -50,7 +50,7 @@ const savedCombo: ComboModel = {
   updated_at: ''
 }
 
-function mountEditor() {
+function mountEditor(stubs: Record<string, boolean> = {}) {
   return mount(ComboEditorDialog, {
     props: { show: true, comboId: 7, groups },
     attachTo: document.body,
@@ -59,11 +59,14 @@ function mountEditor() {
         BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
         ConfirmDialog: true,
         ComboPreviewPanel: true,
-        Select: true
+        Select: true,
+        ...stubs
       }
     }
   })
 }
+
+enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -127,6 +130,72 @@ describe('ComboEditorDialog', () => {
     await flushPromises()
     expect(api.update).not.toHaveBeenCalled()
     expect(wrapper.get('#combo-key-hint').text()).toBe('admin.combos.validation.keyFormat')
+  })
+})
+
+describe('model picker', () => {
+  async function openModels() {
+    const account = { platform: 'openai', upstream_model: 'fast-alias', status: 'ready' }
+    const listed = [
+      {
+        model_id: 'fast-alias',
+        ready_accounts: 3,
+        accounts: [
+          { ...account, id: 1, name: 'router-one', upstream_model: 'vendor/fast' },
+          { ...account, id: 2, name: 'router-two' },
+          { ...account, id: 3, name: 'router-three' },
+          { ...account, id: 4, name: 'router-four', status: 'rate_limited' }
+        ]
+      },
+      { model_id: 'other-model', ready_accounts: 1, accounts: [{ ...account, id: 5, name: 'solo', upstream_model: 'other-model' }] }
+    ]
+    api.groupModels.mockImplementation(async (_groupId: number, model?: string) => (model ? [] : listed))
+    const wrapper = mountEditor({ Select: false })
+    await flushPromises()
+    await wrapper.get('#combo-add-group').trigger('click')
+    document.querySelector<HTMLElement>('.select-option')!.click()
+    await vi.waitFor(() => expect(document.querySelector('.select-option')).toBeNull())
+    await wrapper.get('#combo-add-model').trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  async function searchOptions(text: string) {
+    const input = document.querySelector<HTMLInputElement>('.select-search-input')!
+    input.value = text
+    input.dispatchEvent(new Event('input'))
+    await flushPromises()
+    return [...document.querySelectorAll<HTMLElement>('.select-option')]
+  }
+
+  it('shows the accounts behind a mapped model and the full list once it is picked', async () => {
+    const wrapper = await openModels()
+    const option = document.querySelector<HTMLElement>('.select-option')!
+    expect(option.textContent).toContain('router-one → vendor/fast')
+    expect(option.textContent).not.toContain('router-four')
+    expect(option.textContent).toContain('"count":1')
+    option.click()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-test="combo-model-accounts"] li')
+    expect(rows).toHaveLength(4)
+    expect(rows[3].text()).toContain('admin.combos.accountStatus.rate_limited')
+  })
+
+  it('finds a model by account name', async () => {
+    await openModels()
+    const [typed, match, ...rest] = await searchOptions('solo')
+    expect(typed.textContent).toContain('"solo"')
+    expect(match.textContent).toContain('other-model')
+    expect(rest).toHaveLength(0)
+  })
+
+  it('warns when no account serves a typed model', async () => {
+    const wrapper = await openModels()
+    const [typed] = await searchOptions('missing-model')
+    typed.click()
+    await flushPromises()
+    expect(api.groupModels).toHaveBeenLastCalledWith(1, 'missing-model')
+    expect(wrapper.get('[data-test="combo-model-accounts"]').text()).toBe('admin.combos.editor.noAccounts')
   })
 })
 
