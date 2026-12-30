@@ -331,6 +331,7 @@ func (s *modelRegistrySnapshot) canonicalID(model string) string {
 		model, claude.CanonicalModelID(model), normalizeKnownOpenAICodexModel(model),
 		strings.ToLower(xai.ResolveGrokTextResponsesModelID(model)), kimiK31APIModelID(model),
 		strings.Replace(model, "deepseek-4", "deepseek-v4", 1),
+		normalizeKnownOpenAICodexModel(withoutGPTEffortSuffix(model)),
 	} {
 		if _, ok := s.canonical[spelling]; ok {
 			return spelling
@@ -344,6 +345,14 @@ func (s *modelRegistrySnapshot) canonicalID(model string) string {
 		}
 	}
 	return ""
+}
+
+func withoutGPTEffortSuffix(model string) string {
+	end := strings.LastIndexByte(model, '-')
+	if end > 0 && strings.HasPrefix(bareModelName(model), "gpt-") && isOpenAIGPT6EffortSuffix(model[end+1:]) {
+		return model[:end]
+	}
+	return model
 }
 
 func (s *modelRegistrySnapshot) providerID(account *Account) string {
