@@ -140,6 +140,7 @@ export default {
       group_not_allowed: '密钥分组无权访问',
       model_not_allowed: '分组不允许此模型',
       endpoint_not_supported: '不支持此 API 类型',
+      messages_dispatch_disabled: '分组不允许 /v1/messages；请在分组设置中开启“允许 /v1/messages 调度”',
       no_ready_accounts: '没有可用账号',
       vision_unsupported: '无法读取图片',
       video_unsupported: '无法读取视频',
