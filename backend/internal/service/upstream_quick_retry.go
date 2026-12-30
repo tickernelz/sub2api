@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -160,12 +161,25 @@ func upstreamQuickRetryPending(ctx context.Context) bool {
 	return pending
 }
 
-// upstreamReadQuickRetryError hands a read failure back for replay instead of answering the client.
+// upstreamReadQuickRetryError hands a read failure back for replay, on this account or the next, instead of answering the client.
 func upstreamReadQuickRetryError(c *gin.Context, err error) error {
-	if !isUpstreamReadFailureReplayable(err) && !errors.Is(err, ErrOpenAIUpstreamStreamTruncated) {
+	replayable := UpstreamOutputReplayable(c)
+	idle := replayable && errors.Is(err, errAnthropicNativeStreamIdle)
+	if !idle && !isUpstreamReadFailureReplayable(err) && !errors.Is(err, ErrOpenAIUpstreamStreamTruncated) {
 		return nil
 	}
-	return pendingUpstreamQuickRetryError(c, openAITransportFailoverBody)
+	spent := c != nil && !replayable && !c.GetBool(upstreamQuickRetryAvailableKey)
+	if !upstreamAttemptReplaceable(c, spent) {
+		return nil
+	}
+	failoverErr := &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: openAITransportFailoverBody, SkipQuickRetry: idle}
+	if replayable || spent {
+		failoverErr.StreamReadErrorCode, failoverErr.ClientMessage = classifyOpenAIUpstreamStreamReadError(err)
+	}
+	if idle {
+		return fmt.Errorf("%w: %w", failoverErr, err)
+	}
+	return failoverErr
 }
 
 // upstreamPayloadQuickRetryError hands an upstream error payload carried by a 200 response back for replay.
@@ -177,11 +191,19 @@ func upstreamPayloadQuickRetryError(c *gin.Context, payload []byte) error {
 }
 
 func pendingUpstreamQuickRetryError(c *gin.Context, body []byte) error {
-	if c == nil || !c.GetBool(upstreamQuickRetryAvailableKey) || (c.Writer.Written() && !UpstreamOutputReplayable(c)) ||
-		GetOpsCyberPolicy(c) != nil || GetOpsOpenAISafety(c) != nil {
+	if !upstreamAttemptReplaceable(c, false) {
 		return nil
 	}
 	return &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: body}
+}
+
+// upstreamAttemptReplaceable reports whether a retry, or the next account when anotherAccount is set, can still answer the client.
+func upstreamAttemptReplaceable(c *gin.Context, anotherAccount bool) bool {
+	if c == nil || GetOpsCyberPolicy(c) != nil || GetOpsOpenAISafety(c) != nil {
+		return false
+	}
+	available, managed := c.Get(upstreamQuickRetryAvailableKey)
+	return managed && (UpstreamOutputReplayable(c) || (!c.Writer.Written() && (anotherAccount || available == true)))
 }
 
 func geminiSameAccountRetryAllowed(account *Account, statusCode int, body []byte) bool {

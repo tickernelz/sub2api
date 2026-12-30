@@ -1822,7 +1822,7 @@ func TestRawChatStreamRetryBoundaries(t *testing.T) {
 				require.Error(t, err)
 				var fo *UpstreamFailoverError
 				if errors.As(err, &fo) {
-					require.False(t, fo.ShouldRetryNextAccount())
+					require.True(t, fo.ShouldRetryNextAccount())
 					require.False(t, fo.RetryableOnSameAccount)
 				}
 			}
@@ -1855,11 +1855,12 @@ func TestRawChatStreamRetryRespectsContext(t *testing.T) {
 
 func TestRawChatStreamSharedBudget(t *testing.T) {
 	for _, tc := range []struct {
-		body  string
-		calls int
+		body     string
+		calls    int
+		failover bool
 	}{
-		{`{"tools":[{"type":"function"}]}`, 4},
-		{`{"tools":[{"type":"web_search"}]}`, 2},
+		{`{"tools":[{"type":"function"}]}`, 4, true},
+		{`{"tools":[{"type":"web_search"}]}`, 2, false},
 	} {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
@@ -1878,7 +1879,13 @@ func TestRawChatStreamSharedBudget(t *testing.T) {
 		require.True(t, fo.ShouldRetryNextAccount())
 		account.ID++
 		_, err = retryRawChatStream(c.Request.Context(), c, account, []byte(tc.body), forward)
-		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		if tc.failover {
+			require.ErrorAs(t, err, &fo)
+			require.True(t, fo.ShouldRetryNextAccount())
+			require.Equal(t, OpenAIUpstreamStreamReadErrorCode, fo.StreamReadErrorCode)
+		} else {
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		}
 		require.Equal(t, tc.calls, calls)
 	}
 }

@@ -517,7 +517,10 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		if isPoolRequest {
 			attemptCtx = compositePoolAttemptContext(attemptCtx, account)
 		}
-		if account.Platform == service.PlatformGemini {
+		delegatesToOpenAI := compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) && compositePoolAccountDelegatesResponsesToOpenAI(account)
+		if refused := service.RefuseUnresumableUpstream(c); refused != nil && !delegatesToOpenAI {
+			err = refused
+		} else if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
 				h.responsesErrorResponse(c, http.StatusBadGateway, "upstream_error", "Gemini compatibility service is not configured")
 				if accountReleaseFunc != nil {
@@ -540,7 +543,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			result, err = service.ForwardWithUpstreamQuickRetry(attemptCtx, c, account, func(ctx context.Context) (*service.ForwardResult, error) {
 				return h.antigravityGatewayService.ForwardAsResponses(ctx, c, account, forwardBody, parsedReq)
 			})
-		} else if compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) && compositePoolAccountDelegatesResponsesToOpenAI(account) {
+		} else if delegatesToOpenAI {
 			// 纯 OpenAI 族 / 原生 Responses 账号在池激活时委派 OpenAI 网关 Responses
 			// 链：入站同族优先（零或近零转换），响应写回与 failover 错误信封都由该
 			// 链完成，错误信封已是 OpenAI Responses 风格，不再二次包装。
@@ -643,9 +646,12 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
 				// Can't failover if streaming content already sent
-				if c.Writer.Size() != writerSizeBeforeForward {
+				if c.Writer.Size() != writerSizeBeforeForward && !service.UpstreamOutputReplayable(c) {
 					h.handleResponsesFailoverExhausted(c, failoverErr, true)
 					return
+				}
+				if c.Writer.Written() {
+					streamStarted = true
 				}
 				action := fs.HandleFailoverError(requestCtx, h.gatewayService, account.ID, account.Platform, account.GetPoolModeRetryCount(), failoverErr)
 				switch action {
@@ -710,6 +716,10 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 // responsesErrorResponse writes an error in OpenAI Responses API format.
 func (h *GatewayHandler) responsesErrorResponse(c *gin.Context, status int, code, message string) {
+	if service.UpstreamOutputReplayable(c) {
+		h.handleStreamingAwareError(c, status, code, message, true)
+		return
+	}
 	c.JSON(status, gin.H{
 		"error": gin.H{
 			"code":    code,
@@ -748,7 +758,7 @@ func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastEr
 		// official terminal bytes exist, preserve them without appending a second
 		// generic response.failed.
 		service.MarkOpsStreamError(c, code, message, status)
-		if c != nil && c.Writer != nil && (c.Writer.Size() <= 0 || gatewayStreamHasOnlyHeartbeats(c)) {
+		if c != nil && c.Writer != nil && (c.Writer.Size() <= 0 || gatewayStreamHasOnlyHeartbeats(c) || service.UpstreamOutputReplayable(c)) {
 			writeResponsesFailedSSE(c, code, "", message)
 		}
 		return

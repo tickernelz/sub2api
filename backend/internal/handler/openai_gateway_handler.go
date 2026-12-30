@@ -2042,6 +2042,10 @@ func (h *OpenAIGatewayHandler) handleAnthropicFailoverExhausted(c *gin.Context, 
 		h.anthropicStreamingAwareError(c, status, errType, msg, streamStarted)
 		return
 	}
+	if failoverErr.StreamReadErrorCode != "" && service.UpstreamOutputReplayable(c) {
+		h.anthropicStreamingAwareError(c, http.StatusBadGateway, "api_error", failoverErr.ClientMessage, streamStarted)
+		return
+	}
 	status, errType, errMsg := h.mapUpstreamError(failoverErr.StatusCode)
 	h.anthropicStreamingAwareError(c, status, errType, errMsg, streamStarted)
 }
@@ -2050,7 +2054,7 @@ func (h *OpenAIGatewayHandler) handleAnthropicFailoverExhausted(c *gin.Context, 
 func (h *OpenAIGatewayHandler) ensureAnthropicErrorResponse(c *gin.Context, streamStarted bool) bool {
 	// Keepalive pings alone do not count as a written response, but they do
 	// commit the response as SSE, so the fallback must then be an SSE event.
-	if c == nil || c.Writer == nil || service.OpenAICompactKeepaliveAdjustedWrittenSize(c) >= 0 {
+	if c == nil || c.Writer == nil || (service.OpenAICompactKeepaliveAdjustedWrittenSize(c) >= 0 && !service.UpstreamOutputReplayable(c)) {
 		return false
 	}
 	h.anthropicStreamingAwareError(c, http.StatusBadGateway, "api_error", "Upstream request failed", streamStarted || c.Writer.Written())
@@ -4704,7 +4708,7 @@ func openAIForwardMayFailover(c *gin.Context, writerSizeBeforeForward int, failo
 	if c == nil || c.Writer == nil {
 		return false
 	}
-	if service.OpenAICompactKeepaliveAdjustedWrittenSize(c) == writerSizeBeforeForward {
+	if service.OpenAICompactKeepaliveAdjustedWrittenSize(c) == writerSizeBeforeForward || service.UpstreamOutputReplayable(c) {
 		return true
 	}
 	return failoverErr != nil && failoverErr.SafeToFailoverAfterWrite

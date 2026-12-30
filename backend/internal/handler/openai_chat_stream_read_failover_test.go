@@ -103,7 +103,8 @@ func TestRawChatStreamQuickRetry(t *testing.T) {
 		{"before bytes", "", 1, 2, true},
 		{"after role", role, 2, 3, true},
 		{"last retry", ": ping\n\n" + role, 3, 4, true},
-		{"exhausted", role, 4, 4, false},
+		{"next account", role, 4, 5, true},
+		{"exhausted", role, 9, 7, false},
 		{"text committed", role + text, 1, 1, false},
 		{"tool committed", role + tool, 1, 1, false},
 	} {
@@ -129,8 +130,8 @@ func TestRawChatStreamQuickRetry(t *testing.T) {
 			})
 			body := rec.Body.String()
 			require.Equal(t, tc.calls, upstream.calls(), body)
-			for _, id := range upstream.hits {
-				require.Equal(t, upstream.hits[0], id)
+			for i, id := range upstream.hits {
+				require.Equal(t, i < 4, id == upstream.hits[0])
 			}
 			if tc.recovered {
 				require.Equal(t, 1, strings.Count(body, "recovered"), body)
