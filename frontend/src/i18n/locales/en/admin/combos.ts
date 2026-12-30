@@ -49,7 +49,10 @@ export default {
     capability: {
       yes: 'yes',
       no: 'no',
-      unknown: 'unknown'
+      unknown: 'unknown',
+      automatic: '{value} (automatic)',
+      manual: '{value} (manual)',
+      modes: { auto: 'Automatic', yes: 'Yes', no: 'No' }
     },
     editor: {
       createTitle: 'Create combo',
@@ -81,6 +84,12 @@ export default {
       lastDay: 'Last 24 hours: {rate} success, {latency} typical, {errors} errors.',
       visionLabel: 'Images',
       videoLabel: 'Video',
+      readsImages: 'Reads images',
+      readsImagesFor: '{model} reads images',
+      readsVideo: 'Reads video',
+      readsVideoFor: '{model} reads video',
+      videoThrough: 'Video reaches this model through {apis}.',
+      videoNoPath: 'Video cannot reach this model with its current accounts, so it is skipped for video.',
       effortUpTo: 'Effort up to {level}',
       effortNone: 'No effort control',
       behavior: 'Behavior',
@@ -134,6 +143,7 @@ export default {
       no_ready_accounts: 'no account is ready',
       vision_unsupported: 'cannot read images',
       video_unsupported: 'cannot read video',
+      video_endpoint_unsupported: 'cannot receive video through this API type',
       reasoning_level_required: 'the required effort is not supported',
       resting: 'resting after repeated failures',
       combo_media_denied: 'this input is turned off for the combo'

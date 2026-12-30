@@ -344,7 +344,7 @@ func comboRejectStatus(reason string) int {
 	switch reason {
 	case service.ComboSkipReasonComboInactive, service.ComboSkipReasonGroupNotAllowed, service.ComboSkipReasonModelNotAllowed:
 		return http.StatusNotFound
-	case service.ComboSkipReasonComboMediaDenied, service.ComboSkipReasonVisionUnsupported, service.ComboSkipReasonVideoUnsupported,
+	case service.ComboSkipReasonComboMediaDenied, service.ComboSkipReasonVisionUnsupported, service.ComboSkipReasonVideoUnsupported, service.ComboSkipReasonVideoEndpoint,
 		service.ComboSkipReasonEndpoint, service.ComboSkipReasonReasoningRequired:
 		return http.StatusBadRequest
 	default:
@@ -362,6 +362,8 @@ func comboRejectMessage(alias, reason string) string {
 		return fmt.Sprintf("No model in combo %q can read images", alias)
 	case service.ComboSkipReasonVideoUnsupported:
 		return fmt.Sprintf("No model in combo %q can read video", alias)
+	case service.ComboSkipReasonVideoEndpoint:
+		return fmt.Sprintf("No model in combo %q can read video through this API", alias)
 	case service.ComboSkipReasonEndpoint:
 		return fmt.Sprintf("No model in combo %q supports this API", alias)
 	case service.ComboSkipReasonReasoningRequired:

@@ -21,6 +21,10 @@ const (
 	ComboEffortXHigh   = "xhigh"
 	ComboEffortMax     = "max"
 
+	ComboCapabilityAuto = "auto"
+	ComboCapabilityYes  = "yes"
+	ComboCapabilityNo   = "no"
+
 	comboKeyMaxLen    = 100
 	comboTargetsLimit = 50
 )
@@ -45,13 +49,15 @@ var comboEffortLadder = []string{
 }
 
 type ComboTarget struct {
-	ID        int64     `json:"id"`
-	ComboID   int64     `json:"combo_id"`
-	Position  int       `json:"position"`
-	GroupID   int64     `json:"group_id"`
-	ModelID   string    `json:"model_id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         int64     `json:"id"`
+	ComboID    int64     `json:"combo_id"`
+	Position   int       `json:"position"`
+	GroupID    int64     `json:"group_id"`
+	ModelID    string    `json:"model_id"`
+	VisionMode string    `json:"vision_mode"`
+	VideoMode  string    `json:"video_mode"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type ComboModel struct {
@@ -145,6 +151,17 @@ func NormalizeComboEffort(raw string) string {
 	return normalized
 }
 
+func normalizeComboCapabilityMode(raw string) (string, bool) {
+	switch mode := strings.ToLower(strings.TrimSpace(raw)); mode {
+	case "":
+		return ComboCapabilityAuto, true
+	case ComboCapabilityAuto, ComboCapabilityYes, ComboCapabilityNo:
+		return mode, true
+	default:
+		return "", false
+	}
+}
+
 func ValidateComboModel(combo *ComboModel) error {
 	if combo == nil {
 		return ErrComboInvalid
@@ -179,6 +196,13 @@ func ValidateComboModel(combo *ComboModel) error {
 		}
 		if target.ModelID == "" {
 			return fmt.Errorf("%w: target %d has no model", ErrComboInvalid, i+1)
+		}
+		for _, mode := range []*string{&target.VisionMode, &target.VideoMode} {
+			normalized, ok := normalizeComboCapabilityMode(*mode)
+			if !ok {
+				return fmt.Errorf("%w: target %d has an unknown capability mode %q", ErrComboInvalid, i+1, *mode)
+			}
+			*mode = normalized
 		}
 		if strings.EqualFold(target.ModelID, combo.ComboKey) {
 			return fmt.Errorf("%w: target %d references the combo alias itself", ErrComboInvalid, i+1)

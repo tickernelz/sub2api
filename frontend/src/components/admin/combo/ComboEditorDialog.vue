@@ -312,7 +312,7 @@ const selectedRow = computed(() => preview.value?.rows.find((row) => row.state =
 
 const pickedTarget = computed(() =>
   pickedGroupId.value && pickedModel.value?.trim()
-    ? { group_id: pickedGroupId.value, model_id: pickedModel.value.trim() }
+    ? { group_id: pickedGroupId.value, model_id: pickedModel.value.trim(), vision_mode: 'auto' as const, video_mode: 'auto' as const }
     : null
 )
 const pickedDuplicate = computed(() => {

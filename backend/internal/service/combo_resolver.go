@@ -19,6 +19,7 @@ const (
 	ComboSkipReasonNoReadyAccounts   = "no_ready_accounts"
 	ComboSkipReasonVisionUnsupported = "vision_unsupported"
 	ComboSkipReasonVideoUnsupported  = "video_unsupported"
+	ComboSkipReasonVideoEndpoint     = "video_endpoint_unsupported"
 	ComboSkipReasonReasoningRequired = "reasoning_level_required"
 	ComboSkipReasonResting           = "resting"
 	ComboSkipReasonComboMediaDenied  = "combo_media_denied"
@@ -63,7 +64,8 @@ type ComboTargetCandidate struct {
 	TotalAccounts          int
 	Endpoints              []string
 	SupportsVision         bool
-	SupportsVideoRead      bool
+	VideoEndpoints         []string
+	VideoPaths             []string
 	EffortLevels           []string
 	EffortLevelsByEndpoint map[string][]string
 	ReasoningRequired      bool
@@ -237,8 +239,12 @@ func ResolveComboPlan(
 			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonEndpoint})
 			continue
 		}
-		if req.HasVideo && !candidate.SupportsVideoRead {
-			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonVideoUnsupported})
+		if req.HasVideo && !slices.Contains(candidate.VideoEndpoints, req.Endpoint) {
+			reason := ComboSkipReasonVideoUnsupported
+			if len(candidate.VideoEndpoints) > 0 {
+				reason = ComboSkipReasonVideoEndpoint
+			}
+			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: reason})
 			continue
 		}
 		if req.HasImage && !candidate.SupportsVision {

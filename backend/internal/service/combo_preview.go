@@ -20,6 +20,8 @@ type ComboPreviewRow struct {
 	TotalAccounts     int        `json:"total_accounts"`
 	SupportsVision    bool       `json:"supports_vision"`
 	SupportsVideoRead bool       `json:"supports_video_read"`
+	VideoEndpoints    []string   `json:"video_endpoints"`
+	VideoPaths        []string   `json:"video_paths"`
 	EffortLevels      []string   `json:"effort_levels"`
 	TargetEffort      string     `json:"target_effort"`
 	EffectiveEffort   string     `json:"effective_effort"`
@@ -66,7 +68,9 @@ func buildComboPreview(combo *ComboModel, req ComboRequest, candidates map[Combo
 			ReadyAccounts:     candidate.ReadyAccounts,
 			TotalAccounts:     candidate.TotalAccounts,
 			SupportsVision:    candidate.SupportsVision,
-			SupportsVideoRead: candidate.SupportsVideoRead,
+			SupportsVideoRead: len(candidate.VideoEndpoints) > 0,
+			VideoEndpoints:    append([]string{}, candidate.VideoEndpoints...),
+			VideoPaths:        append([]string{}, candidate.VideoPaths...),
 			EffortLevels:      append([]string{}, candidate.effortLevelsFor(req.Endpoint)...),
 		}
 		if !candidate.RestingUntil.IsZero() {

@@ -44,8 +44,8 @@ const savedCombo: ComboModel = {
   scope_all_groups: true,
   access_group_ids: null,
   targets: [
-    { id: 1, combo_id: 7, position: 1, group_id: 1, model_id: 'model-a' },
-    { id: 2, combo_id: 7, position: 2, group_id: 2, model_id: 'model-b' }
+    { id: 1, combo_id: 7, position: 1, group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto' },
+    { id: 2, combo_id: 7, position: 2, group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto' }
   ],
   updated_at: ''
 }
@@ -85,8 +85,8 @@ describe('ComboEditorDialog', () => {
     expect(id).toBe(7)
     expect(payload.revision).toBe(3)
     expect(payload.targets).toEqual([
-      { group_id: 2, model_id: 'model-b' },
-      { group_id: 1, model_id: 'model-a' }
+      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto' },
+      { group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto' }
     ])
     expect(wrapper.emitted('saved')).toHaveLength(1)
   })
@@ -131,6 +131,33 @@ describe('ComboEditorDialog', () => {
 })
 
 describe('ComboTargetList', () => {
+  it('saves a manual image choice and offers video only where it can arrive', async () => {
+    const row = {
+      state: 'skipped', ready_accounts: 1, total_accounts: 1, supports_vision: false, supports_video_read: false,
+      video_endpoints: [], effort_levels: []
+    }
+    api.preview.mockResolvedValue({
+      endpoint: 'messages', rejected: false, media: [],
+      rows: [
+        { ...row, group_id: 1, model_id: 'model-a', video_paths: [] },
+        { ...row, group_id: 2, model_id: 'model-b', video_paths: ['messages'] }
+      ]
+    })
+    api.update.mockResolvedValue(savedCombo)
+    const wrapper = mountEditor()
+    await flushPromises()
+    expect(wrapper.find('[data-test="combo-video-0"]').exists()).toBe(false)
+    await wrapper.get('[data-test="combo-vision-0"]').setValue('yes')
+    await wrapper.get('[data-test="combo-video-1"]').setValue('no')
+    expect(wrapper.get('[data-test="combo-target-0"]').text()).toContain('admin.combos.capability.manual')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.update.mock.calls[0][1].targets).toEqual([
+      { group_id: 1, model_id: 'model-a', vision_mode: 'yes', video_mode: 'auto' },
+      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'no' }
+    ])
+  })
+
   it('keeps keyboard focus on the moved row and announces its position', async () => {
     const wrapper = mount(ComboTargetList, {
       props: {
@@ -154,7 +181,7 @@ describe('comboForm', () => {
   })
 
   it('rejects a model ID that points at its own target', () => {
-    const form = { ...emptyComboForm(), comboKey: 'model-a', targets: [{ group_id: 1, model_id: 'Model-A' }] }
+    const form = { ...emptyComboForm(), comboKey: 'model-a', targets: [{ group_id: 1, model_id: 'Model-A', vision_mode: 'auto' as const, video_mode: 'auto' as const }] }
     expect(validateComboForm(form)).toEqual({ comboKey: 'keySelfReference' })
   })
 

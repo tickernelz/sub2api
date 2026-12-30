@@ -20,8 +20,10 @@ func NewComboHandler(comboService *service.ComboService) *ComboHandler {
 }
 
 type ComboTargetRequest struct {
-	GroupID int64  `json:"group_id" binding:"required"`
-	ModelID string `json:"model_id" binding:"required"`
+	GroupID    int64  `json:"group_id" binding:"required"`
+	ModelID    string `json:"model_id" binding:"required"`
+	VisionMode string `json:"vision_mode"`
+	VideoMode  string `json:"video_mode"`
 }
 
 type ComboModelRequest struct {
@@ -82,9 +84,11 @@ func (r ComboModelRequest) toService(comboID int64) *service.ComboModel {
 	}
 	for i, target := range r.Targets {
 		combo.Targets = append(combo.Targets, service.ComboTarget{
-			Position: i + 1,
-			GroupID:  target.GroupID,
-			ModelID:  target.ModelID,
+			Position:   i + 1,
+			GroupID:    target.GroupID,
+			ModelID:    target.ModelID,
+			VisionMode: target.VisionMode,
+			VideoMode:  target.VideoMode,
 		})
 	}
 	return combo

@@ -49,7 +49,10 @@ export default {
     capability: {
       yes: '支持',
       no: '不支持',
-      unknown: '未知'
+      unknown: '未知',
+      automatic: '{value}（自动）',
+      manual: '{value}（手动）',
+      modes: { auto: '自动', yes: '支持', no: '不支持' }
     },
     editor: {
       createTitle: '创建组合',
@@ -81,6 +84,12 @@ export default {
       lastDay: '最近 24 小时：成功率 {rate}，典型延迟 {latency}，{errors} 个错误。',
       visionLabel: '图片',
       videoLabel: '视频',
+      readsImages: '读取图片',
+      readsImagesFor: '{model} 读取图片',
+      readsVideo: '读取视频',
+      readsVideoFor: '{model} 读取视频',
+      videoThrough: '视频可通过 {apis} 传给此模型。',
+      videoNoPath: '当前账号无法把视频传给此模型，因此视频请求会跳过它。',
       effortUpTo: '推理强度最高 {level}',
       effortNone: '不支持推理强度',
       behavior: '行为',
@@ -134,6 +143,7 @@ export default {
       no_ready_accounts: '没有可用账号',
       vision_unsupported: '无法读取图片',
       video_unsupported: '无法读取视频',
+      video_endpoint_unsupported: '无法通过此 API 类型接收视频',
       reasoning_level_required: '不支持所需的推理强度',
       resting: '连续失败后暂停中',
       combo_media_denied: '此组合已关闭该输入类型'

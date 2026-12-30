@@ -1,0 +1,3 @@
+ALTER TABLE combo_model_targets
+    ADD COLUMN IF NOT EXISTS vision_mode VARCHAR(10) NOT NULL DEFAULT 'auto',
+    ADD COLUMN IF NOT EXISTS video_mode VARCHAR(10) NOT NULL DEFAULT 'auto';
