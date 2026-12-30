@@ -81,6 +81,7 @@ vi.mock('vue-i18n', async () => {
 
 import CreateAccountModal from '../CreateAccountModal.vue'
 import MetaDeviceLogin from '../MetaDeviceLogin.vue'
+import MLAILogin from '../MLAILogin.vue'
 
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
@@ -1541,7 +1542,7 @@ describe('CreateAccountModal OpenAI ignore default service_tier downgrade', () =
   })
 })
 
-describe('CreateAccountModal Meta Muse OAuth', () => {
+describe('CreateAccountModal device login', () => {
   it('offers the model whitelist before login and hands it to the device login', async () => {
     const wrapper = mountModal()
     await wrapper.get('[data-testid="platform-button-meta"]').trigger('click')
@@ -1560,6 +1561,29 @@ describe('CreateAccountModal Meta Muse OAuth', () => {
     expect(login.props('accountOptions')).toMatchObject({
       name: 'muse prod',
       credentials: { model_mapping: { 'public-glm': 'public-glm' } }
+    })
+  })
+
+  it.each([
+    ['meta', MetaDeviceLogin],
+    ['mlai', MLAILogin]
+  ])('hands %s login the defaults when numeric inputs are cleared', async (platform, loginComponent) => {
+    const wrapper = mountModal()
+    await wrapper.get(`[data-testid="platform-button-${platform}"]`).trigger('click')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('cleared')
+    for (const placeholder of ['input[inputmode="numeric"][placeholder="1"]', 'input[inputmode="decimal"][placeholder="1"]']) {
+      for (const input of wrapper.findAll(`form#create-account-form ${placeholder}`)) {
+        await input.setValue('')
+      }
+    }
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(wrapper.findComponent(loginComponent).props('accountOptions')).toMatchObject({
+      concurrency: 1,
+      priority: 1,
+      rate_multiplier: 1,
+      load_factor: undefined
     })
   })
 })
