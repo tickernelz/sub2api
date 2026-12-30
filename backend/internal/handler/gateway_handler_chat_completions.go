@@ -215,9 +215,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		poolPromptCacheKey = h.openAIGatewayService.ExtractSessionID(c, body)
 	}
 	// 3. Account selection + failover loop
-	fs := NewFailoverState(h.maxAccountSwitches, false)
+	fs := newRequestFailoverState(c.Request.Context(), h.maxAccountSwitches, false)
 	if groupPlatform == service.PlatformGemini {
-		fs = NewFailoverState(h.maxAccountSwitchesGemini, false)
+		fs = newRequestFailoverState(c.Request.Context(), h.maxAccountSwitchesGemini, false)
 	}
 	var lastPolicyFailure compositePoolAttemptPolicyFailure
 	schedAPIKey := apiKey

@@ -203,6 +203,7 @@ type FailoverState struct {
 	LastFailoverErr       *service.UpstreamFailoverError
 	ForceCacheBilling     bool
 	hasBoundSession       bool
+	singleAttempt         bool
 	// boundAccountID 是请求开始时粘性会话绑定的账号（无绑定为 0），
 	// 供 ForceCacheBillingFor 判断最终服务账号是否就是原绑定账号。
 	boundAccountID int64
@@ -226,6 +227,22 @@ func NewFailoverState(maxSwitches int, hasBoundSession bool) *FailoverState {
 		hasBoundSession:        hasBoundSession,
 		profitVetoedAccountIDs: make(map[int64]struct{}),
 	}
+}
+
+func newRequestFailoverState(ctx context.Context, maxSwitches int, hasBoundSession bool) *FailoverState {
+	state := NewFailoverState(accountSwitchLimit(ctx, maxSwitches), hasBoundSession)
+	if service.IsComboAttempt(ctx) {
+		state.singleAttempt = true
+		state.FailedAccountIDs = service.ComboExcludedAccountIDs(ctx)
+	}
+	return state
+}
+
+func accountSwitchLimit(ctx context.Context, configured int) int {
+	if service.IsComboAttempt(ctx) {
+		return 0
+	}
+	return configured
 }
 
 // SetBoundAccountID 记录请求开始时粘性会话绑定的账号 ID。
@@ -306,7 +323,7 @@ func (s *FailoverState) HandleFailoverError(
 
 	// 同账号重试不算切换账号，粘性会话仅在实际切换时强制缓存计费。
 	retryCount := s.SameAccountRetryCount[accountID]
-	sameAccountRetry := sameAccountRetryAllowed(failoverErr, retryCount, retryLimit)
+	sameAccountRetry := !s.singleAttempt && sameAccountRetryAllowed(failoverErr, retryCount, retryLimit)
 	if needForceCacheBilling(s.hasBoundSession, failoverErr, sameAccountRetry) {
 		s.ForceCacheBilling = true
 	}
@@ -379,7 +396,7 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAc
 		return FailoverCanceled
 	}
 
-	if s.LastFailoverErr != nil &&
+	if !s.singleAttempt && s.LastFailoverErr != nil &&
 		s.LastFailoverErr.StatusCode == http.StatusServiceUnavailable &&
 		s.SwitchCount <= s.MaxSwitches {
 

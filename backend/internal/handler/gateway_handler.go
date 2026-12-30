@@ -354,7 +354,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	hasBoundSession := sessionKey != "" && sessionBoundAccountID > 0
 
 	if platform == service.PlatformGemini {
-		fs := NewFailoverState(h.maxAccountSwitchesGemini, hasBoundSession)
+		fs := newRequestFailoverState(c.Request.Context(), h.maxAccountSwitchesGemini, hasBoundSession)
 		fs.SetBoundAccountID(sessionBoundAccountID)
 		stickyGuard := newStickySessionRollbackGuard(h.gatewayService, sessionKey)
 		defer func() {
@@ -726,7 +726,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	}()
 
 	for {
-		fs := NewFailoverState(h.maxAccountSwitches, hasBoundSession)
+		fs := newRequestFailoverState(c.Request.Context(), h.maxAccountSwitches, hasBoundSession)
 		fs.SetBoundAccountID(sessionBoundAccountID)
 		var lastPolicyFailure compositePoolAttemptPolicyFailure
 		retryWithFallback := false

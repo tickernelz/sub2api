@@ -886,6 +886,13 @@ func usagePricingContext(ctx context.Context, apiKey *APIKey, quotaPlatform stri
 }
 
 func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsageCoreInput) error {
+	if scope := comboScopeOf(input.APIKey); scope != nil {
+		if input.QuotaPlatform == "" {
+			input.QuotaPlatform = PlatformFromAPIKey(input.APIKey)
+		}
+		input.APIKey = scope.BillingKey
+		input.ComboAlias = scope.Alias
+	}
 	result := input.Result
 	apiKey := input.APIKey
 	user := input.User

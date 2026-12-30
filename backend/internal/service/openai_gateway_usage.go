@@ -261,6 +261,15 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if result == nil {
 		return errors.New("openai usage result is nil")
 	}
+	if scope := comboScopeOf(input.APIKey); scope != nil {
+		scoped := *input
+		if scoped.QuotaPlatform == "" {
+			scoped.QuotaPlatform = PlatformFromAPIKey(input.APIKey)
+		}
+		scoped.APIKey = scope.BillingKey
+		scoped.ComboAlias = scope.Alias
+		input = &scoped
+	}
 	apiKey := input.APIKey
 	user := input.User
 	account := input.Account

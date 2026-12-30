@@ -938,7 +938,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			reqStream,
 			hasPreviousResponseID,
 		)
-		maxAttempts := openAIWSReconnectRetryLimit + 1
+		maxAttempts := sameAccountAttemptLimit(ctx, openAIWSReconnectRetryLimit+1)
 		wsAttempts := 0
 		var wsResult *OpenAIForwardResult
 		var wsErr error

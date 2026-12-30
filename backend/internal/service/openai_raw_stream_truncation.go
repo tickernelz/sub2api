@@ -172,7 +172,10 @@ func (e *rawChatStreamReset) Error() string { return e.cause.Error() }
 
 func retryRawChatStream(ctx context.Context, c *gin.Context, account *Account, body []byte, forward func() (*OpenAIForwardResult, error)) (*OpenAIForwardResult, error) {
 	const attemptsKey = "raw_chat_stream_attempts"
-	const maxAttempts = 4
+	maxAttempts := 4
+	if IsComboAttempt(ctx) || IsComboAttempt(c.Request.Context()) {
+		maxAttempts = 1
+	}
 	initial := c.GetInt(attemptsKey)
 	for attempt := initial + 1; ; attempt++ {
 		c.Set(attemptsKey, attempt)

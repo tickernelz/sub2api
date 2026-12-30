@@ -57,6 +57,7 @@ type ComboTargetCandidate struct {
 	GroupPlatform          string
 	GroupAllowlist         GroupModelAllowlist
 	ReadyAccounts          int
+	TotalAccounts          int
 	Endpoints              []string
 	SupportsVision         bool
 	SupportsVideoRead      bool

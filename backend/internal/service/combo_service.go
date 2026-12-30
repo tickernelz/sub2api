@@ -163,16 +163,45 @@ func (s *ComboService) Delete(ctx context.Context, id int64) error {
 	return s.repo.SoftDelete(ctx, id)
 }
 
-func (s *ComboService) PreviewPlan(ctx context.Context, combo *ComboModel, req ComboRequest) (ComboPlan, error) {
-	resolver := NewComboPlanResolver(s.groupRepo, s.accountRepo, s.routeRepo)
-	candidates, err := resolver.BuildCandidateMap(ctx, combo, s.now())
+func (s *ComboService) PreviewPlan(ctx context.Context, combo *ComboModel, req ComboRequest) (ComboPreview, error) {
+	now := s.now()
+	candidates, err := NewComboPlanBuilder(s).buildCandidates(ctx, combo, now)
 	if err != nil {
-		return ComboPlan{}, err
+		return ComboPreview{}, err
+	}
+	if err := s.countComboTargetAccounts(ctx, candidates); err != nil {
+		return ComboPreview{}, err
 	}
 	if req.Endpoint == "" {
 		req.Endpoint = CompositeRouteEndpointMessages
 	}
-	return ResolveComboPlan(combo, req, candidates, s.now()), nil
+	return buildComboPreview(combo, req, candidates, ResolveComboPlan(combo, req, candidates, now)), nil
+}
+
+func (s *ComboService) countComboTargetAccounts(ctx context.Context, candidates map[ComboTargetKey]ComboTargetCandidate) error {
+	if s.accountRepo == nil {
+		return nil
+	}
+	accountsByGroup := make(map[int64][]Account)
+	for key, candidate := range candidates {
+		groupID := candidate.Target.GroupID
+		accounts, loaded := accountsByGroup[groupID]
+		if !loaded {
+			var err error
+			if accounts, err = s.accountRepo.ListByGroup(ctx, groupID); err != nil {
+				return err
+			}
+			accountsByGroup[groupID] = accounts
+		}
+		for i := range accounts {
+			if accounts[i].IsModelSupported(candidate.Target.ModelID) {
+				candidate.TotalAccounts++
+			}
+		}
+		candidate.TotalAccounts = max(candidate.TotalAccounts, candidate.ReadyAccounts)
+		candidates[key] = candidate
+	}
+	return nil
 }
 
 func (s *ComboService) validateTargets(ctx context.Context, combo *ComboModel) error {
