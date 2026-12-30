@@ -213,7 +213,9 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			return h.gatewayService.ForwardEmbeddings(c.Request.Context(), c, account, forwardBody, "")
+			return service.ForwardWithUpstreamQuickRetry(c.Request.Context(), c, account, func(attemptCtx context.Context) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.ForwardEmbeddings(attemptCtx, c, account, forwardBody, "")
+			})
 		}()
 
 		forwardDurationMs := time.Since(forwardStart).Milliseconds()

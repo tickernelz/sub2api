@@ -87,6 +87,7 @@ type preContentFailoverScenario struct {
 	requestBody    string
 	targetPlatform string
 	path           string
+	upstream       service.HTTPUpstream
 }
 
 type preContentFailoverAccountRepo struct {
@@ -114,7 +115,7 @@ func servePreContentFailoverMessages(t *testing.T, accountCount int) (*httptest.
 	return serveMessagesScenario(t, preContentFailoverScenario{
 		accounts: preContentAccounts(accountCount),
 		respond: func(call int) (*http.Response, error) {
-			if call == 1 {
+			if call <= 3 {
 				return preContentStallThenFail(preContentHandlerFailed), nil
 			}
 			return preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerSuccess))), nil
@@ -128,6 +129,10 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 	groupID := int64(9101)
 	repo := &preContentFailoverAccountRepo{&grokCredentialHandlerRepo{accounts: sc.accounts, missingOnGet: map[int64]bool{}}}
 	upstream := &preContentFailoverUpstream{respond: sc.respond}
+	var httpUpstream service.HTTPUpstream = upstream
+	if sc.upstream != nil {
+		httpUpstream = sc.upstream
+	}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	cfg.Gateway.MaxAccountSwitches = 3
 	if sc.maxSwitches > 0 {
@@ -139,7 +144,7 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 	t.Cleanup(billingCache.Stop)
 	gateway := service.NewOpenAIGatewayService(
 		repo, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
-		service.NewBillingService(cfg, nil), nil, billingCache, upstream,
+		service.NewBillingService(cfg, nil), nil, billingCache, httpUpstream,
 		&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil,
 	)
 	cache := &concurrencyCacheMock{
@@ -170,6 +175,7 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 	})
 	router.POST("/v1/messages", h.Messages)
 	router.POST("/v1/chat/completions", h.ChatCompletions)
+	router.POST("/v1/responses", h.Responses)
 
 	rec := httptest.NewRecorder()
 	requestBody := sc.requestBody
@@ -231,7 +237,7 @@ func TestOpenAIMessagesFailsOverAfterKeepaliveOnlyWrite(t *testing.T) {
 	rec, upstream := servePreContentFailoverMessages(t, 2)
 
 	body := rec.Body.String()
-	require.Equal(t, 2, upstream.calls(), "body: %q", body)
+	require.Equal(t, 4, upstream.calls(), "body: %q", body)
 	require.Equal(t, 1, strings.Count(body, "event: message_start"), "body: %q", body)
 	require.Contains(t, body, "answer from second account")
 }
@@ -240,7 +246,7 @@ func TestOpenAIMessagesKeepaliveThenFailoverExhaustedEndsWithSSEError(t *testing
 	rec, upstream := servePreContentFailoverMessages(t, 1)
 
 	body := rec.Body.String()
-	require.Equal(t, 1, upstream.calls(), "body: %q", body)
+	require.Equal(t, 3, upstream.calls(), "body: %q", body)
 	require.Contains(t, body, "event: ping")
 	requireEndsWithSSEError(t, body)
 }
@@ -249,7 +255,7 @@ func TestOpenAIMessagesFailoverThenSecondAccountReadErrorEndsWithSSEError(t *tes
 	rec, upstream := serveMessagesScenario(t, preContentFailoverScenario{
 		accounts: preContentAccounts(2),
 		respond: func(call int) (*http.Response, error) {
-			if call == 1 {
+			if call <= 3 {
 				return preContentStallThenFail(preContentHandlerFailed), nil
 			}
 			return preContentSSEResponse(io.NopCloser(unexpectedEOFReader{})), nil
@@ -257,7 +263,7 @@ func TestOpenAIMessagesFailoverThenSecondAccountReadErrorEndsWithSSEError(t *tes
 	})
 
 	body := rec.Body.String()
-	require.Equal(t, 2, upstream.calls(), "body: %q", body)
+	require.Equal(t, 6, upstream.calls(), "body: %q", body)
 	require.NotContains(t, body, "message_start")
 	requireEndsWithSSEError(t, body)
 }
@@ -273,7 +279,7 @@ func TestOpenAIMessagesFailoverThenSecondAccountCredentialErrorEndsWithSSEError(
 	})
 
 	body := rec.Body.String()
-	require.Equal(t, 1, upstream.calls(), "body: %q", body)
+	require.Equal(t, 3, upstream.calls(), "body: %q", body)
 	require.NotContains(t, body, "message_start")
 	requireEndsWithSSEError(t, body)
 }
@@ -387,7 +393,7 @@ func TestOpenAIMessagesHTTPStatusFailoverExhaustedIgnoresPassthroughRule(t *test
 
 	body := rec.Body.String()
 	t.Logf("status=%d body=%q", rec.Code, body)
-	require.Equal(t, 1, upstream.calls(), "body: %q", body)
+	require.Equal(t, 3, upstream.calls(), "body: %q", body)
 	require.NotEqual(t, http.StatusTeapot, rec.Code, "body: %q", body)
 	require.Equal(t, "Upstream service temporarily unavailable", gjson.Get(body, "error.message").String(), "body: %q", body)
 }

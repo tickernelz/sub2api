@@ -406,6 +406,9 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 		if streamStatus.upstreamErrPayload != "" && MarkClaudeSafeguardError(c, "", http.StatusOK, []byte(streamStatus.upstreamErrPayload), &usage) {
 			statusCode, errType = http.StatusBadRequest, "invalid_request_error"
 		}
+		if retryErr := failure.quickRetryError(c); retryErr != nil {
+			return nil, retryErr
+		}
 		writeGatewayCCError(c, statusCode, errType, failure.message)
 		return &ForwardResult{
 			UpstreamResponseModel:         observer.Model(),

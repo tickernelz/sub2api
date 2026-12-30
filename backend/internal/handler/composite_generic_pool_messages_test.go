@@ -393,7 +393,7 @@ func TestCompositePoolMessagesDelegationFailoverSwitchesAccount(t *testing.T) {
 		"failover 后应由 anthropic 原生账号完成请求")
 
 	// 第一次委派失败（CC 上游 500），第二次走 generic Forward。
-	require.Len(t, h.openAIUpstream.snapshot(), 1)
+	require.Len(t, h.openAIUpstream.snapshot(), 3)
 	require.Len(t, h.gwUpstream.snapshot(), 1)
 	require.True(t, strings.HasSuffix(h.gwUpstream.snapshot()[0].Path, "/v1/messages"))
 

@@ -1,0 +1,185 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
+)
+
+const (
+	upstreamQuickRetryMax          = 2
+	upstreamQuickRetryBaseDelay    = 200 * time.Millisecond
+	upstreamQuickRetryCountPrefix  = "upstream_quick_retry_count:"
+	upstreamQuickRetryAvailableKey = "upstream_quick_retry_available"
+)
+
+type upstreamQuickRetryPendingKey struct{}
+
+// ForwardWithUpstreamQuickRetry replays forward on the same account after an upstream-side failure that produced no client output.
+func ForwardWithUpstreamQuickRetry[T any](ctx context.Context, c *gin.Context, account *Account, forward func(context.Context) (*T, error)) (*T, error) {
+	defer setUpstreamQuickRetryAvailable(c, false)
+	var lastErr error
+	for {
+		pending := upstreamQuickRetriesRemaining(c, account) > 0
+		setUpstreamQuickRetryAvailable(c, pending)
+		attemptCtx := ctx
+		if pending {
+			attemptCtx = context.WithValue(ctx, upstreamQuickRetryPendingKey{}, true)
+		}
+		sizeBefore := OpenAICompactKeepaliveAdjustedWrittenSize(c)
+		result, err := forward(attemptCtx)
+		var failoverErr *UpstreamFailoverError
+		if lastErr != nil && errors.As(err, &failoverErr) && failoverErr.IsCredentialFailure() {
+			return result, lastErr
+		}
+		if err == nil || !pending || !upstreamQuickRetryAllowed(err) ||
+			OpenAICompactKeepaliveAdjustedWrittenSize(c) != sizeBefore ||
+			upstreamQuickRetriesRemaining(c, account) <= 0 ||
+			ctx.Err() != nil || c.Request.Context().Err() != nil {
+			return result, err
+		}
+		lastErr = err
+		noteUpstreamQuickRetry(c, account)
+		retry := upstreamQuickRetryMax - upstreamQuickRetriesRemaining(c, account)
+		logger.FromContext(ctx).Warn("gateway.upstream_quick_retry",
+			zap.Int64("account_id", account.ID),
+			zap.String("platform", account.Platform),
+			zap.Int("retry", retry),
+			zap.Int("retry_max", upstreamQuickRetryMax),
+			zap.String("error", sanitizeUpstreamErrorMessage(err.Error())),
+		)
+		if !waitUpstreamQuickRetry(c.Request.Context(), retry) {
+			return result, err
+		}
+	}
+}
+
+func upstreamQuickRetryAllowed(err error) bool {
+	var failoverErr *UpstreamFailoverError
+	if errors.As(err, &failoverErr) {
+		return upstreamQuickRetryFailoverAllowed(failoverErr)
+	}
+	var streamReadErr *openAIUpstreamStreamReadError
+	return !errors.As(err, &streamReadErr) && isUpstreamReadFailureReplayable(err)
+}
+
+func isUpstreamReadFailureReplayable(err error) bool {
+	return isOpenAIUpstreamConnectionResetError(err) && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(err)
+}
+
+func upstreamQuickRetryFailoverAllowed(failoverErr *UpstreamFailoverError) bool {
+	if !failoverErr.ShouldRetryNextAccount() ||
+		failoverErr.SkipQuickRetry || failoverErr.RetryableOnSameAccount ||
+		failoverErr.SafeToFailoverAfterWrite || failoverErr.BoundUpstreamPassthrough ||
+		failoverErr.streamUsageLimitReached || failoverErr.UpstreamRetryAfter > 0 ||
+		failoverErr.Stage == GatewayFailureStageAccountAuth ||
+		failoverErr.Stage == GatewayFailureStageRequestCompatibility ||
+		failoverErr.ClientStatusCode == http.StatusBadRequest {
+		return false
+	}
+	return isQuickRetryableUpstreamStatus(failoverErr.StatusCode) ||
+		(failoverErr.StatusCode == http.StatusForbidden && isTransientUpstreamErrorPayload(failoverErr.ResponseBody))
+}
+
+func isQuickRetryableUpstreamStatus(statusCode int) bool {
+	return statusCode >= http.StatusInternalServerError && statusCode < 600 && statusCode != 529
+}
+
+func isTransientUpstreamErrorPayload(body []byte) bool {
+	upstreamErr := gjson.GetBytes(body, "error")
+	if !upstreamErr.IsObject() {
+		return false
+	}
+	switch upstreamErr.Get("type").String() {
+	case "api_error", "server_error", "internal_server_error", "internal_error", "timeout_error", "upstream_error":
+		return true
+	default:
+		return isQuickRetryableUpstreamStatus(int(upstreamErr.Get("code").Int()))
+	}
+}
+
+func upstreamQuickRetriesRemaining(c *gin.Context, account *Account) int {
+	if c == nil || c.Request == nil || account == nil {
+		return 0
+	}
+	if account.Platform == PlatformAntigravity && account.Type != AccountTypeAPIKey && account.Type != AccountTypeUpstream {
+		return 0
+	}
+	if account.IsPoolMode() && account.GetPoolModeRetryCount() == 0 {
+		return 0
+	}
+	return upstreamQuickRetryMax - c.GetInt(upstreamQuickRetryCountKey(account))
+}
+
+func upstreamQuickRetrySpent(c *gin.Context, account *Account) bool {
+	return c != nil && account != nil && c.GetInt(upstreamQuickRetryCountKey(account)) >= upstreamQuickRetryMax
+}
+
+func noteUpstreamQuickRetry(c *gin.Context, account *Account) {
+	if c == nil || account == nil {
+		return
+	}
+	key := upstreamQuickRetryCountKey(account)
+	c.Set(key, c.GetInt(key)+1)
+}
+
+func upstreamQuickRetryCountKey(account *Account) string {
+	return upstreamQuickRetryCountPrefix + strconv.FormatInt(account.ID, 10)
+}
+
+func setUpstreamQuickRetryAvailable(c *gin.Context, available bool) {
+	if c != nil {
+		c.Set(upstreamQuickRetryAvailableKey, available)
+	}
+}
+
+func waitUpstreamQuickRetry(ctx context.Context, retry int) bool {
+	timer := time.NewTimer(time.Duration(max(retry, 1)) * upstreamQuickRetryBaseDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func upstreamQuickRetryPending(ctx context.Context) bool {
+	pending, _ := ctx.Value(upstreamQuickRetryPendingKey{}).(bool)
+	return pending
+}
+
+// upstreamReadQuickRetryError hands a read failure back for replay instead of answering the client.
+func upstreamReadQuickRetryError(c *gin.Context, err error) error {
+	if !isUpstreamReadFailureReplayable(err) && !errors.Is(err, ErrOpenAIUpstreamStreamTruncated) {
+		return nil
+	}
+	return pendingUpstreamQuickRetryError(c, openAITransportFailoverBody)
+}
+
+// upstreamPayloadQuickRetryError hands an upstream error payload carried by a 200 response back for replay.
+func upstreamPayloadQuickRetryError(c *gin.Context, payload []byte) error {
+	if !isTransientUpstreamErrorPayload(payload) {
+		return nil
+	}
+	return pendingUpstreamQuickRetryError(c, payload)
+}
+
+func pendingUpstreamQuickRetryError(c *gin.Context, body []byte) error {
+	if c == nil || !c.GetBool(upstreamQuickRetryAvailableKey) || c.Writer.Written() ||
+		GetOpsCyberPolicy(c) != nil || GetOpsOpenAISafety(c) != nil {
+		return nil
+	}
+	return &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: body}
+}
+
+func geminiSameAccountRetryAllowed(account *Account, statusCode int, body []byte) bool {
+	return statusCode != http.StatusTooManyRequests || (account.IsVertexServiceAccount() && isVertexSharedCapacity429(body))
+}

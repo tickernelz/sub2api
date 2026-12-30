@@ -266,6 +266,7 @@ func newOpenAISilentRefusalFailoverError(c *gin.Context, account *Account, upstr
 		StatusCode:      http.StatusBadGateway,
 		ResponseBody:    openAISilentRefusalErrorBody(),
 		ResponseHeaders: headers,
+		SkipQuickRetry:  true,
 	}
 }
 
@@ -305,6 +306,7 @@ func newOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, account *Acco
 		StatusCode:      http.StatusBadGateway,
 		ResponseBody:    openAISilentRefusalErrorBody(),
 		ResponseHeaders: headers,
+		SkipQuickRetry:  true,
 	}
 }
 

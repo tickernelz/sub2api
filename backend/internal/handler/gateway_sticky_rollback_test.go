@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestGatewayMessagesStickyRollbackOnFailure(t *testing.T) {
 
 		status := runRequest(t, h, group)
 		require.Equal(t, http.StatusBadRequest, status)
-		require.Equal(t, []int64{primaryID, backupID}, upstream.seen)
+		require.Equal(t, []int64{primaryID, primaryID, primaryID, backupID}, upstream.seen)
 		require.Equal(t, primaryID, cache.accountID, "failed backup attempt must restore original sticky binding")
 
 		// Next retry returns directly to recovered primary without getting pinned to backup.
@@ -376,7 +377,7 @@ func TestGatewayMessagesStickyRollbackOnFailure(t *testing.T) {
 			responses: map[int64]func() *http.Response{
 				primaryID: func() *http.Response {
 					primaryAttempts++
-					if primaryAttempts == 1 {
+					if primaryAttempts <= 3 {
 						return errResponse(http.StatusServiceUnavailable, `{"type":"error","error":{"type":"overloaded_error","message":"503"}}`, nil)
 					}
 					return okResponse()
@@ -390,7 +391,7 @@ func TestGatewayMessagesStickyRollbackOnFailure(t *testing.T) {
 
 		status := runRequest(t, h, group)
 		require.Equal(t, http.StatusOK, status)
-		require.Equal(t, []int64{primaryID, backupID, primaryID}, upstream.seen)
+		require.Equal(t, []int64{primaryID, backupID, primaryID}, slices.Compact(slices.Clone(upstream.seen)))
 		require.Equal(t, primaryID, cache.accountID, "serving primary after 503 backoff retry must replace leftover tentative backup binding")
 	})
 }

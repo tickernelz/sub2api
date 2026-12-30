@@ -97,6 +97,7 @@ func newOpenAIRawStreamTruncatedFailoverError(
 		StatusCode:      http.StatusBadGateway,
 		ResponseBody:    openAIRawStreamTruncatedErrorBody(cause),
 		ResponseHeaders: headers,
+		SkipQuickRetry:  errors.Is(cause, errAnthropicNativeStreamIdle),
 	}
 }
 
@@ -199,6 +200,7 @@ func retryRawChatStream(ctx context.Context, c *gin.Context, account *Account, b
 			recordOpenAIRawStreamTruncation(c, account, reset.requestID, reset.cause, "http_error")
 			return nil, newOpenAIUpstreamStreamReadError(reset.cause)
 		}
+		noteUpstreamQuickRetry(c, account)
 		beginUpstreamResponseModelObservation(c)
 	}
 }
