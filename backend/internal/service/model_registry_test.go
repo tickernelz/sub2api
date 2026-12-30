@@ -71,16 +71,18 @@ func TestModelRegistryMatchesProviderThenMakerAndNeverGuesses(t *testing.T) {
 func TestModelRegistryCoversGPTAndClaudeFromTheirMakers(t *testing.T) {
 	registry := codexModelRegistry.Load()
 	for model, levels := range map[string][]string{
-		"gpt-5.4":                               {"low", "medium", "high", "xhigh"},
-		"gpt-6":                                 {"low", "medium", "high", "xhigh", "max"},
-		"openai/gpt-6-astra-high":               {"low", "medium", "high", "xhigh", "max"},
-		"claude-opus-4-6":                       {"low", "medium", "high", "max"},
-		"anthropic/claude-opus-4.7":             {"low", "medium", "high", "xhigh", "max"},
-		"us.anthropic.claude-sonnet-5-6":        {"low", "medium", "high", "xhigh", "max"},
-		"claude-opus-5-6-thinking":              {"low", "medium", "high", "xhigh", "max"},
-		"claude-haiku-4-5":                      {},
-		"deepseek-flash":                        {"low", "high", "max"},
-		"experiential-labs/deepseek-v4.1-flash": nil,
+		"gpt-5.4":                        {"low", "medium", "high", "xhigh"},
+		"gpt-6":                          {"low", "medium", "high", "xhigh", "max"},
+		"openai/gpt-6-astra-high":        {"low", "medium", "high", "xhigh", "max"},
+		"claude-opus-4-6":                {"low", "medium", "high", "max"},
+		"anthropic/claude-opus-4.7":      {"low", "medium", "high", "xhigh", "max"},
+		"us.anthropic.claude-sonnet-5-6": {"low", "medium", "high", "xhigh", "max"},
+		"claude-opus-5-6-thinking":       {"low", "medium", "high", "xhigh", "max"},
+		"claude-haiku-4-5":               {},
+		"deepseek-flash":                 {"low", "high", "max"},
+		"claude-opus-4-8":                {"low", "medium", "high", "xhigh", "max"},
+		"grok-4.6-latest":                {"low", "medium", "high", "xhigh"},
+		"claude-mythos-5-2":              nil,
 	} {
 		got := registry.Resolve(nil, model)
 		require.Equal(t, levels != nil, got.EffortKnown, model)

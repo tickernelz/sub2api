@@ -13,15 +13,17 @@ func (fileModelRegistry) FetchPricingJSON(context.Context, string) ([]byte, erro
 	return os.ReadFile("../../service/testdata/model_registry.json")
 }
 
+var testModelRegistry *service.ModelRegistry
+
 func init() {
 	dir, err := os.MkdirTemp("", "model-registry")
 	if err != nil {
 		panic(err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	registry := service.NewModelRegistry(fileModelRegistry{}, dir)
-	if err := registry.Refresh(context.Background()); err != nil {
+	testModelRegistry = service.NewModelRegistry(fileModelRegistry{}, dir)
+	if err := testModelRegistry.Refresh(context.Background()); err != nil {
 		panic(err)
 	}
-	service.SetCodexModelRegistry(registry)
+	service.SetCodexModelRegistry(testModelRegistry)
 }

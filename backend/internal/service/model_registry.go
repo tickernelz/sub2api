@@ -17,6 +17,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 )
 
 const (
@@ -29,6 +30,8 @@ const (
 	registryNameCanonical = iota
 	registryNameByMaker
 	registryNameByProvider
+	registryNameByOwner
+	registryNameSources
 )
 
 // ModelCapabilities describes what a model accepts; nil modalities and an unset EffortKnown mean the source does not say.
@@ -61,7 +64,7 @@ type modelRegistrySnapshot struct {
 	providers map[string]modelsDevProvider
 	entries   map[string]modelRegistryEntry
 	canonical map[string]ModelCapabilities
-	names     [3]map[string]string
+	names     [registryNameSources]map[string]string
 	baseURLs  sync.Map
 }
 
@@ -174,7 +177,7 @@ func parseModelRegistry(body []byte, updatedAt time.Time) (*modelRegistrySnapsho
 		providers: providers,
 		entries:   make(map[string]modelRegistryEntry),
 		canonical: make(map[string]ModelCapabilities),
-		names:     [3]map[string]string{{}, {}, {}},
+		names:     [registryNameSources]map[string]string{{}, {}, {}, {}},
 	}
 	shared := make(map[string][]modelRegistryEntry)
 	for providerID, provider := range providers {
@@ -190,6 +193,17 @@ func parseModelRegistry(body []byte, updatedAt time.Time) (*modelRegistrySnapsho
 					claimRegistryName(snapshot.names[registryNameByMaker], modelID, canonicalID)
 				}
 			}
+		}
+	}
+	makers := make(map[string]bool)
+	for canonicalID := range shared {
+		maker, _, _ := strings.Cut(canonicalID, "/")
+		makers[maker] = true
+	}
+	for id, entry := range snapshot.entries {
+		if _, listed := shared[id]; !listed && entry.model.CanonicalModelID == "" && makers[entry.providerID] {
+			snapshot.canonical[id] = mergeRegistryEntries(id, []modelRegistryEntry{entry})
+			claimRegistryName(snapshot.names[registryNameByOwner], bareModelName(id), id)
 		}
 	}
 	for canonicalID, entries := range shared {
@@ -313,7 +327,11 @@ func orderedEffortLevels(levels []string) []string {
 
 // canonicalID follows the spellings the gateway already treats as one model; a name shared by several models matches nothing.
 func (s *modelRegistrySnapshot) canonicalID(model string) string {
-	for _, spelling := range []string{model, claude.CanonicalModelID(model), normalizeKnownOpenAICodexModel(model)} {
+	for _, spelling := range []string{
+		model, claude.CanonicalModelID(model), normalizeKnownOpenAICodexModel(model),
+		strings.ToLower(xai.ResolveGrokTextResponsesModelID(model)), kimiK31APIModelID(model),
+		strings.Replace(model, "deepseek-4", "deepseek-v4", 1),
+	} {
 		if _, ok := s.canonical[spelling]; ok {
 			return spelling
 		}

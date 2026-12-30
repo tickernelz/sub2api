@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
@@ -149,9 +150,9 @@ func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstr
 		return convertedEffort
 	}
 	if req == nil || req.OutputConfig == nil || strings.TrimSpace(req.OutputConfig.Effort) == "" {
-		// Without a client preference the bridge sends medium. DeepSeek's scale
-		// is low/high/max and has no medium, so send DeepSeek's default instead.
-		if convertedEffort == "medium" && isDeepSeekCodexModel(upstreamModel) {
+		// Without a client preference the bridge sends medium. DeepSeek, GLM and
+		// others use low/high/max and reject medium, so send high instead.
+		if convertedEffort == "medium" && (isDeepSeekCodexModel(upstreamModel) || replacesMediumWithHigh(upstreamModel)) {
 			return deepSeekDefaultReasoningEffort
 		}
 		return convertedEffort
@@ -163,4 +164,9 @@ func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstr
 		return normalized
 	}
 	return convertedEffort
+}
+
+func replacesMediumWithHigh(model string) bool {
+	levels := codexModelRegistry.Load().Resolve(nil, model).EffortLevels
+	return slices.Contains(levels, ComboEffortHigh) && !slices.Contains(levels, ComboEffortMedium)
 }

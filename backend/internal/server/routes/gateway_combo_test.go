@@ -198,7 +198,6 @@ type comboTestGateway struct {
 	repo     *comboTestRepo
 	groups   *comboTestGroupRepo
 	accounts *compositeDispatchAccountRepo
-	combos   *service.ComboService
 }
 
 func newComboTestGateway(t *testing.T, script func(call comboTestCall, nth int) (int, string)) *comboTestGateway {
@@ -259,6 +258,7 @@ func newComboTestGateway(t *testing.T, script func(call comboTestCall, nth int) 
 	)
 	openAIHandler := handler.NewOpenAIGatewayHandler(openAI, concurrency, billingCache, &service.APIKeyService{}, nil, nil, nil, nil, cfg)
 	combos := service.NewComboService(repo, groups, accounts, nil)
+	combos.SetModelRegistry(testModelRegistry)
 	handlers := &handler.Handlers{
 		Gateway: handler.ProvideGatewayHandler(
 			generic, openAI, nil, nil, nil, concurrency, billingCache, nil, &service.APIKeyService{}, nil, nil, nil, nil,
@@ -277,7 +277,7 @@ func newComboTestGateway(t *testing.T, script func(call comboTestCall, nth int) 
 		c.Set(string(servermiddleware.ContextKeyUser), servermiddleware.AuthSubject{UserID: user.ID, Concurrency: 1})
 		c.Next()
 	}), nil, nil, nil, nil, resolver, cfg)
-	return &comboTestGateway{router: router, upstream: upstream, repo: repo, groups: groups, accounts: accounts, combos: combos}
+	return &comboTestGateway{router: router, upstream: upstream, repo: repo, groups: groups, accounts: accounts}
 }
 
 func (g *comboTestGateway) post(path, body string) *httptest.ResponseRecorder {
@@ -603,15 +603,7 @@ func TestComboSkipsAGroupThatRefusesTheMessagesAPI(t *testing.T) {
 	}
 }
 
-type comboTestRegistrySource struct{ service.PricingRemoteClient }
-
-func (comboTestRegistrySource) FetchPricingJSON(context.Context, string) ([]byte, error) {
-	return []byte(`{"zhipuai":{"models":{"glm-5.4":{"id":"glm-5.4","reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high","max"]}],"modalities":{"input":["text","image","video"]},"canonical_model_id":"zhipuai/glm-5.4"}}}}`), nil
-}
-
 func TestComboSendsRegistryEffortToEveryUpstreamAPI(t *testing.T) {
-	registry := service.NewModelRegistry(comboTestRegistrySource{}, t.TempDir())
-	require.NoError(t, registry.Refresh(context.Background()))
 	requests := []struct{ path, body string }{
 		{"/v1/messages", `{"model":"` + comboTestAlias + `","max_tokens":64,"output_config":{"effort":"%s"},"messages":[{"role":"user","content":"hi"}]}`},
 		{"/v1/chat/completions", `{"model":"` + comboTestAlias + `","reasoning_effort":"%s","messages":[{"role":"user","content":"hi"}]}`},
@@ -629,10 +621,9 @@ func TestComboSendsRegistryEffortToEveryUpstreamAPI(t *testing.T) {
 		{platform: service.PlatformZhipu, model: "glm-5.4", protocol: "anthropic"},
 	} {
 		for _, request := range requests {
-			for asked, want := range map[string]string{"low": "low", "medium": "low", "high": "high", "xhigh": "high", "max": "max"} {
+			for asked, want := range map[string]string{"": "", "low": "low", "medium": "low", "high": "high", "xhigh": "high", "max": "max"} {
 				t.Run(fmt.Sprintf("%s %s %s %s %s", account.platform, account.model, account.protocol, request.path, asked), func(t *testing.T) {
 					gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusBadRequest, "refused" })
-					gateway.combos.SetModelRegistry(registry)
 					group := gateway.groups.groups[comboTestGroupA]
 					group.Platform, group.AllowMessagesDispatch = account.platform, true
 					target := &gateway.accounts.accounts[0]
@@ -650,7 +641,12 @@ func TestComboSendsRegistryEffortToEveryUpstreamAPI(t *testing.T) {
 					calls := gateway.upstream.snapshot()
 					require.NotEmpty(t, calls, response.Body.String())
 					sent := gjson.GetMany(calls[0].body, "output_config.effort", "reasoning_effort", "reasoning.effort")
-					require.Equal(t, want, sent[0].String()+sent[1].String()+sent[2].String(), calls[0].body)
+					effort := sent[0].String() + sent[1].String() + sent[2].String()
+					if asked == "" {
+						require.Contains(t, []string{"", "high"}, effort, calls[0].body)
+					} else {
+						require.Equal(t, want, effort, calls[0].body)
+					}
 					require.Equal(t, account.model, calls[0].model)
 				})
 			}
