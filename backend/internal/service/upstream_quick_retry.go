@@ -160,12 +160,20 @@ func upstreamQuickRetryPending(ctx context.Context) bool {
 	return pending
 }
 
-// upstreamReadQuickRetryError hands a read failure back for replay instead of answering the client.
+// upstreamReadQuickRetryError hands a read failure back for replay, on this account or the next, instead of answering the client.
 func upstreamReadQuickRetryError(c *gin.Context, err error) error {
-	if !isUpstreamReadFailureReplayable(err) && !errors.Is(err, ErrOpenAIUpstreamStreamTruncated) {
+	replayable := UpstreamOutputReplayable(c)
+	idle := replayable && errors.Is(err, errAnthropicNativeStreamIdle)
+	if !idle && !isUpstreamReadFailureReplayable(err) && !errors.Is(err, ErrOpenAIUpstreamStreamTruncated) {
 		return nil
 	}
-	return pendingUpstreamQuickRetryError(c, openAITransportFailoverBody)
+	retryErr := pendingUpstreamQuickRetryError(c, openAITransportFailoverBody)
+	var failoverErr *UpstreamFailoverError
+	if replayable && errors.As(retryErr, &failoverErr) {
+		failoverErr.StreamReadErrorCode, failoverErr.ClientMessage = classifyOpenAIUpstreamStreamReadError(err)
+		failoverErr.SkipQuickRetry = idle
+	}
+	return retryErr
 }
 
 // upstreamPayloadQuickRetryError hands an upstream error payload carried by a 200 response back for replay.
@@ -177,7 +185,11 @@ func upstreamPayloadQuickRetryError(c *gin.Context, payload []byte) error {
 }
 
 func pendingUpstreamQuickRetryError(c *gin.Context, body []byte) error {
-	if c == nil || !c.GetBool(upstreamQuickRetryAvailableKey) || (c.Writer.Written() && !UpstreamOutputReplayable(c)) ||
+	if c == nil {
+		return nil
+	}
+	replayable := UpstreamOutputReplayable(c)
+	if (!replayable && (c.Writer.Written() || !c.GetBool(upstreamQuickRetryAvailableKey))) ||
 		GetOpsCyberPolicy(c) != nil || GetOpsOpenAISafety(c) != nil {
 		return nil
 	}

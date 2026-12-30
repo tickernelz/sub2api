@@ -33,10 +33,11 @@ type quickRetryUpstream struct {
 	mu      sync.Mutex
 	hits    int
 	bodies  []string
+	served  []int64
 	respond func(call int) (*http.Response, error)
 }
 
-func (u *quickRetryUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+func (u *quickRetryUpstream) Do(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
 	var body []byte
 	if req.Body != nil {
 		body, _ = io.ReadAll(req.Body)
@@ -45,6 +46,7 @@ func (u *quickRetryUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*h
 	u.hits++
 	call := u.hits
 	u.bodies = append(u.bodies, string(body))
+	u.served = append(u.served, accountID)
 	u.mu.Unlock()
 	return u.respond(call)
 }
@@ -74,16 +76,20 @@ type quickRetryRoute struct {
 	serve       func(t *testing.T, upstream *quickRetryUpstream) *httptest.ResponseRecorder
 }
 
-func quickRetryOpenAIRoute(name, path, request, contentType, success string, account service.Account) quickRetryRoute {
+func quickRetryOpenAIRoute(name, path, request, contentType, success string, accounts ...service.Account) quickRetryRoute {
 	return quickRetryRoute{name: name, contentType: contentType, success: success, serve: func(t *testing.T, upstream *quickRetryUpstream) *httptest.ResponseRecorder {
 		rec, _ := serveMessagesScenario(t, preContentFailoverScenario{
-			accounts: []service.Account{account}, respond: upstream.respond, path: path, requestBody: request, upstream: upstream,
+			accounts: accounts, respond: upstream.respond, path: path, requestBody: request, upstream: upstream,
 		})
 		return rec
 	}}
 }
 
 func quickRetryGatewayRoute(name, platform, route, path, request, success string, serve func(*GatewayHandler) gin.HandlerFunc) quickRetryRoute {
+	return quickRetryGatewayRouteWithAccounts(1, name, platform, route, path, request, success, serve)
+}
+
+func quickRetryGatewayRouteWithAccounts(count int, name, platform, route, path, request, success string, serve func(*GatewayHandler) gin.HandlerFunc) quickRetryRoute {
 	return quickRetryRoute{name: name, contentType: "application/json", success: success, serve: func(t *testing.T, upstream *quickRetryUpstream) *httptest.ResponseRecorder {
 		t.Helper()
 		fixture := newGeminiClientCancelFixture(t)
@@ -91,6 +97,13 @@ func quickRetryGatewayRoute(name, platform, route, path, request, success string
 		account := fixture.schedulerCache.accounts[0]
 		account.Platform, fixture.group.Platform = platform, platform
 		account.Extra = map[string]any{"anthropic_passthrough": true}
+		for i := 1; i < count; i++ {
+			next := *account
+			next.ID += int64(i)
+			next.Priority += i
+			next.AccountGroups = []service.AccountGroup{{AccountID: next.ID, GroupID: fixture.group.ID}}
+			fixture.schedulerCache.accounts = append(fixture.schedulerCache.accounts, &next)
+		}
 		fixture.handler.geminiCompatService = service.NewGeminiMessagesCompatService(quickRetryAccountRepo{}, nil, nil, nil, nil, nil, upstream, nil, cfg)
 		fixture.handler.gatewayService = quickRetryGatewayService(fixture, upstream, cfg)
 		rec, _ := fixture.serve(t, route, path, request, serve(fixture.handler))

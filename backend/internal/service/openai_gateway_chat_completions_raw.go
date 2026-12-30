@@ -352,11 +352,13 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
 
 	var usage OpenAIUsage
-	resume, resuming := resumedUpstreamOutput[rawChatResume](c)
+	resume, resuming := resumedChatOutput(c)
 	firstTokenMs := resume.firstTokenMs
 	clientDisconnected := false
 	clientOutputStarted := false
 	reasoningOnly := true
+	eventOpen := false
+	incompleteLine := ""
 	flushPending := false
 	flushToClient := func() {
 		if flushPending && !clientDisconnected && clientOutputStarted {
@@ -412,7 +414,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		}
 	}
 
-	handleLine := func(line string) {
+	processLine := func(line string) {
 		replayable := reasoningOnly && replayReasoning
 		if reasoningOnly {
 			kind := classifyRawChatLine(line)
@@ -457,8 +459,23 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			line = resume.rewriteLine(line)
 		}
 		writeLine(line)
+		eventOpen = line != ""
 		// 不逐行 flush：scanner 下次向上游读取前统一 flush（见 flushBeforeUpstreamRead）。
 		flushPending = true
+	}
+	handleLine := func(line string) {
+		if incompleteLine != "" {
+			processLine(incompleteLine)
+			incompleteLine = ""
+			if payloadRetryErr != nil {
+				return
+			}
+		}
+		if rawChatLineIncomplete(line) {
+			incompleteLine = line
+			return
+		}
+		processLine(line)
 	}
 
 	var scanErr error
@@ -568,7 +585,11 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				zap.String("client_output", clientOutput),
 			)
 		}
-		if reasoningOnly && replayReasoning && !prelude {
+		if reasoningOnly && replayReasoning && (!prelude || resuming) {
+			if clientOutputStarted && eventOpen {
+				writeLine("")
+				c.Writer.Flush()
+			}
 			markUpstreamOutputReplayable(c, resume)
 			if retryErr := upstreamReadQuickRetryError(c, cause); retryErr != nil {
 				logTruncated()
