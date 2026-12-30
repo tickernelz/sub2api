@@ -77,6 +77,7 @@ func TestModelRegistryCoversGPTAndClaudeFromTheirMakers(t *testing.T) {
 		"claude-opus-4-6":                {"low", "medium", "high", "max"},
 		"anthropic/claude-opus-4.7":      {"low", "medium", "high", "xhigh", "max"},
 		"us.anthropic.claude-sonnet-5-6": {"low", "medium", "high", "xhigh", "max"},
+		"claude-opus-5-6[1m]":            {"low", "medium", "high", "xhigh", "max"},
 		"claude-opus-5-6-thinking":       {"low", "medium", "high", "xhigh", "max"},
 		"claude-haiku-4-5":               {},
 		"deepseek-flash":                 {"low", "high", "max"},

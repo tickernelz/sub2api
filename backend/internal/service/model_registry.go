@@ -379,7 +379,7 @@ func (r *ModelRegistry) current() *modelRegistrySnapshot {
 // Resolve matches an upstream model by the account's provider first and by its canonical model second.
 func (r *ModelRegistry) Resolve(account *Account, model string) ModelCapabilities {
 	snapshot := r.current()
-	model = strings.ToLower(strings.TrimSpace(model))
+	model = normalizeClaudeCodeLongContextModel(strings.ToLower(strings.TrimSpace(model)))
 	if snapshot == nil || model == "" {
 		return ModelCapabilities{}
 	}
