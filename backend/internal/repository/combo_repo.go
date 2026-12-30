@@ -432,11 +432,16 @@ func (r *comboRepository) InsertAttemptEvent(ctx context.Context, event *service
 		return nil
 	}
 	_, err := r.db.ExecContext(ctx, `
+WITH relaxed_commit AS (SELECT set_config('synchronous_commit', 'off', true))
 INSERT INTO combo_attempt_events (
 	combo_id, combo_key, combo_target_id, request_id, api_type, group_id, model_id,
 	account_id, outcome, reason, error_class, attempt_number, duration_ms,
 	first_token_ms, target_effort, effective_effort, combo_revision
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+)
+SELECT $1::bigint, $2::text, $3::bigint, $4::text, $5::text, $6::bigint, $7::text,
+       $8::bigint, $9::text, $10::text, $11::text, $12::int, $13::int,
+       $14::int, $15::text, $16::text, $17::bigint
+FROM relaxed_commit`,
 		event.ComboID, event.ComboKey, event.ComboTargetID, event.RequestID, event.APIType, event.GroupID, event.ModelID,
 		event.AccountID, event.Outcome, event.Reason, event.ErrorClass, event.AttemptNumber, event.DurationMs,
 		event.FirstTokenMs, event.TargetEffort, event.EffectiveEffort, event.ComboRevision,
