@@ -42,6 +42,9 @@ func (h *GatewayHandler) comboAliasAllowedForGroup(ctx context.Context, groupID 
 	if alias == "" {
 		return false
 	}
+	if service.ComboTrialFromContext(ctx).Covers(alias) {
+		return true
+	}
 	aliases, err := h.comboService.ListActiveAliasesForGroup(ctx, groupID)
 	if err != nil {
 		return false

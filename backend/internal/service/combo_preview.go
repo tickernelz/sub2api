@@ -81,7 +81,7 @@ func buildComboPreview(combo *ComboModel, req ComboRequest, candidates map[Combo
 			SupportsVideoRead: len(candidate.VideoEndpoints) > 0,
 			VideoEndpoints:    append([]string{}, candidate.VideoEndpoints...),
 			VideoPaths:        append([]string{}, candidate.VideoPaths...),
-			EffortLevels:      append([]string{}, candidate.effortLevelsFor(req.Endpoint)...),
+			EffortLevels:      append([]string{}, candidate.EffortLevels...),
 			EffortKnown:       candidate.EffortKnown,
 			RegistryModels:    append([]string{}, candidate.RegistryModels...),
 			UnmatchedModels:   append([]string{}, candidate.UnmatchedModels...),

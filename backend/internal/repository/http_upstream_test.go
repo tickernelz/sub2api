@@ -1045,3 +1045,32 @@ func TestHTTPUpstreamPublicHostsOnlyValidatesEveryRedirectHop(t *testing.T) {
 	require.NoError(t, client.CheckRedirect(publicHop, via))
 	require.Error(t, client.CheckRedirect(publicHop, make([]*http.Request, 10)), "redirect chain stays capped")
 }
+
+func TestHTTPUpstreamReportsTheEffortSentDuringAComboTest(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(provider.Close)
+	trial := &service.ComboTrial{ComboKey: "work-assistant"}
+	entry := service.ComboPlanEntry{Effort: service.ComboEffortDecision{Effective: "low"}}
+	for _, body := range []string{
+		`{"model":"a","reasoning_effort":"medium"}`,
+		`{"model":"a","reasoning":{"effort":"high"}}`,
+		`{"model":"a","output_config":{"effort":"max"}}`,
+		`{"model":"a","thinking":{"type":"disabled"}}`,
+		`{"model":"a"}`,
+		`{"model":"a","thinking":{"type":"enabled","budget_tokens":1024}}`,
+	} {
+		req, err := http.NewRequestWithContext(service.WithComboTrial(t.Context(), trial), http.MethodPost, provider.URL, strings.NewReader(body))
+		require.NoError(t, err)
+		resp, err := NewHTTPUpstream(nil).Do(req, "", 1, 1)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		trial.Record(entry, service.ComboAttemptOutcome{}, "", "")
+	}
+	attempts, err := (&service.ComboService{}).TrialAttempts(t.Context(), trial)
+	require.NoError(t, err)
+	var efforts []string
+	for _, attempt := range attempts {
+		efforts = append(efforts, attempt.Effort)
+	}
+	require.Equal(t, []string{"medium", "high", "max", service.ComboEffortNone, "", "low"}, efforts)
+}

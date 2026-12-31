@@ -140,6 +140,7 @@ func buildComboTargetCandidate(registry *ModelRegistry, target ComboTarget, grou
 		efforts = comboEffortAgreement{known: true, levels: target.EffortLevels}
 	}
 	candidate.EffortKnown = efforts.known
+	candidate.EffortLevels = efforts.levels
 	candidate.EffortLevelsByEndpoint = comboEffortLevelsByEndpoint(efforts.levels)
 	switch target.VisionMode {
 	case ComboCapabilityYes, ComboCapabilityNo:

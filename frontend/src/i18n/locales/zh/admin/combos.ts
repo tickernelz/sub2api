@@ -86,6 +86,30 @@ export default {
       effortCustomHint: '仅发送勾选的级别。如果模型没有推理强度设置，请全部不勾选。',
       effortAutoHint: '依据匹配的模型。'
     },
+    test: {
+      title: '测试组合',
+      open: '测试 {key}',
+      hint: '向 {key} 发送一次真实请求，路径与客户端完全相同，包括优先级、切换、强制模型和推理强度。',
+      inactive: '此组合尚未启用。仍可测试，但客户端请求会被拒绝。',
+      prompt: '消息',
+      promptHint: '会消耗真实额度，回答最多 2,048 个 Token。',
+      send: '发送测试',
+      again: '再次发送',
+      running: '正在等待回答…',
+      requestFailed: '无法运行测试',
+      answered: '{group} 的 {model} 在 {time} 后回答',
+      failed: '没有模型回答：{error}',
+      noMessage: '未返回错误信息',
+      answer: '回答',
+      emptyAnswer: '模型未返回文本。',
+      truncated: '回答已达到测试上限，被截断。',
+      attempts: '尝试',
+      ok: '已回答',
+      effort: '推理强度 {level}',
+      effortDefault: '未发送推理强度',
+      effortOff: '已关闭推理',
+      billed: '计费到 API 密钥 {key}'
+    },
     force: {
       title: '强制使用一个模型',
       open: '为 {key} 强制使用一个模型',
@@ -228,6 +252,7 @@ export default {
       COMBO_ALIAS_EXISTS: '已有其他组合使用此模型 ID。',
       COMBO_ALIAS_RESERVED: '此模型 ID 已被现有模型使用。',
       COMBO_REVISION_CONFLICT: '其他人修改了此组合，请刷新后重试。',
+      COMBO_TEST_NEEDS_KEY: '测试需要您自己的一个有效 API 密钥：没有 IP 限制，且所在分组可使用此组合。',
       COMBO_INVALID: '组合配置无法使用，请确认至少一个模型有可用账号。',
       COMBO_ACCOUNTS_ALL_EXCLUDED: '{model} 的账号已全部排除，请至少保留一个。'
     },

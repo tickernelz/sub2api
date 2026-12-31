@@ -101,7 +101,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h4 class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('admin.combos.diagnostics.recentErrors') }}</h4>
               <RouterLink
-                :to="{ path: '/admin/ops', query: { open_error_details: '1', error_type: 'upstream' } }"
+                :to="{ path: '/admin/ops', query: { open_error_details: '1', combo: combo?.combo_key, error_range: period } }"
                 class="text-sm text-primary-600 hover:underline dark:text-primary-400"
               >
                 {{ t('admin.combos.diagnostics.openErrorLog') }}

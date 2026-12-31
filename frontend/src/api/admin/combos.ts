@@ -241,6 +241,38 @@ export async function duplicate(id: number): Promise<ComboModel> {
   return data
 }
 
+export type ComboTestEndpoint = Exclude<ComboEndpoint, 'count_tokens'>
+
+export interface ComboTestAttempt extends ComboTargetRef {
+  upstream_model: string
+  account_id: number
+  account_name: string
+  effort: ComboEffort | 'none' | ''
+  success: boolean
+  status_code: number
+  error_class: string
+  message: string
+  duration_ms: number
+}
+
+export interface ComboTestResult {
+  success: boolean
+  answer: string
+  truncated: boolean
+  status_code: number
+  error: string
+  api_key_name: string
+  duration_ms: number
+  attempts: ComboTestAttempt[]
+}
+
+const TEST_TIMEOUT_MS = 100_000
+
+export async function test(id: number, endpoint: ComboTestEndpoint, prompt: string, signal?: AbortSignal): Promise<ComboTestResult> {
+  const { data } = await apiClient.post<ComboTestResult>(`/admin/combos/${id}/test`, { endpoint, prompt }, { signal, timeout: TEST_TIMEOUT_MS })
+  return data
+}
+
 export async function remove(id: number): Promise<void> {
   await apiClient.delete(`/admin/combos/${id}`)
 }
@@ -263,4 +295,4 @@ export async function diagnostics(
   return data
 }
 
-export default { list, get, create, update, setStatus, forceTarget, duplicate, remove, preview, diagnostics, groupModels, searchRegistry }
+export default { list, get, create, update, setStatus, forceTarget, duplicate, test, remove, preview, diagnostics, groupModels, searchRegistry }

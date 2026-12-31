@@ -86,6 +86,30 @@ export default {
       effortCustomHint: 'Only the checked levels are sent. Leave all unchecked if the model has no effort setting.',
       effortAutoHint: 'Follows the matched model.'
     },
+    test: {
+      title: 'Test combo',
+      open: 'Test {key}',
+      hint: 'Sends one real request to {key} through the same route as your clients: priority, fallback, forced model and effort included.',
+      inactive: 'This combo is not active yet. The test still works, but client requests are rejected.',
+      prompt: 'Message',
+      promptHint: 'Uses real quota. The answer is limited to 2,048 tokens.',
+      send: 'Send test',
+      again: 'Send again',
+      running: 'Waiting for an answer…',
+      requestFailed: 'Could not run the test',
+      answered: 'Answered by {model} in {group} after {time}',
+      failed: 'No model answered: {error}',
+      noMessage: 'no error message was returned',
+      answer: 'Answer',
+      emptyAnswer: 'The model returned no text.',
+      truncated: 'The answer reached the test limit and was cut off.',
+      attempts: 'Attempts',
+      ok: 'Answered',
+      effort: 'effort {level}',
+      effortDefault: 'no effort sent',
+      effortOff: 'reasoning off',
+      billed: 'Billed to API key {key}'
+    },
     force: {
       title: 'Force one model',
       open: 'Force one model for {key}',
@@ -228,6 +252,7 @@ export default {
       COMBO_ALIAS_EXISTS: 'Another combo already uses this model ID.',
       COMBO_ALIAS_RESERVED: 'This model ID is already used by an existing model.',
       COMBO_REVISION_CONFLICT: 'Someone else changed this combo. Refresh and try again.',
+      COMBO_TEST_NEEDS_KEY: 'The test needs one of your own active API keys, without an IP limit, in a group that can use this combo.',
       COMBO_INVALID: 'The combo cannot be used like this. Check that at least one model has a ready account.',
       COMBO_ACCOUNTS_ALL_EXCLUDED: 'Every account for {model} is excluded. Leave at least one account checked.'
     },

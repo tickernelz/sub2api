@@ -113,12 +113,13 @@
 
         <OpsErrorDetailsModal
           :show="showErrorDetails"
-          :time-range="timeRange"
+          :time-range="errorDetailsRange || timeRange"
           :custom-start-time="customStartTime"
           :custom-end-time="customEndTime"
           :platform="platform"
           :group-id="groupId"
           :error-type="errorDetailsType"
+          :combo="errorDetailsCombo"
           :resume-state="resumeListState"
           @update:show="showErrorDetails = $event"
           @openErrorDetail="openError"
@@ -213,6 +214,8 @@ const QUERY_KEYS = {
   // Deep links
   openErrorDetails: 'open_error_details',
   errorType: 'error_type',
+  errorCombo: 'combo',
+  errorRange: 'error_range',
   alertRuleId: 'alert_rule_id',
   openAlertRules: 'open_alert_rules'
 } as const
@@ -310,6 +313,9 @@ const applyRouteQueryToState = () => {
   if (openErr === '1' || openErr === 'true') {
     const typ = readQueryString(QUERY_KEYS.errorType)
     errorDetailsType.value = typ === 'upstream' ? 'upstream' : 'request'
+    errorDetailsCombo.value = readQueryString(QUERY_KEYS.errorCombo)
+    const range = readQueryString(QUERY_KEYS.errorRange)
+    errorDetailsRange.value = errorDetailsCombo.value ? (comboErrorRanges.has(range) ? range : '24h') : ''
     showErrorDetails.value = true
   }
 }
@@ -371,6 +377,9 @@ const showErrorModal = ref(false)
 
 const showErrorDetails = ref(false)
 const errorDetailsType = ref<'request' | 'upstream'>('request')
+const errorDetailsCombo = ref('')
+const errorDetailsRange = ref('')
+const comboErrorRanges = new Set(['1h', '24h', '7d'])
 
 const showRequestDetails = ref(false)
 const requestDetailsPreset = ref<OpsRequestDetailsPreset>({
@@ -467,6 +476,8 @@ function handleOpenRequestDetails(preset?: OpsRequestDetailsPreset) {
 
 function openErrorDetails(kind: 'request' | 'upstream') {
   errorDetailsType.value = kind
+  errorDetailsCombo.value = ''
+  errorDetailsRange.value = ''
   // Ensure only one modal visible at a time.
   showRequestDetails.value = false
   showErrorModal.value = false

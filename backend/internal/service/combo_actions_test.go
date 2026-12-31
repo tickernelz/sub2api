@@ -70,3 +70,15 @@ func TestComboPreviewShowsForcedModelAndFixedEffort(t *testing.T) {
 	require.Equal(t, ComboSkipReasonResting, preview.Rows[1].SkipReason)
 	require.True(t, preview.Rows[1].Forced)
 }
+
+func TestComboPreviewListsEveryEffortLevelOnEveryAPI(t *testing.T) {
+	combo := comboRuntimeTestModel()
+	combo.Targets[0].EffortLevels = []string{ComboEffortMinimal, ComboEffortHigh}
+	svc, _, _ := orchestratorFixture(combo, map[int64]int{101: 1, 102: 1})
+	for _, endpoint := range []string{CompositeRouteEndpointMessages, CompositeRouteEndpointChatCompletions, CompositeRouteEndpointResponses} {
+		preview, err := svc.PreviewPlan(context.Background(), combo, ComboRequest{Endpoint: endpoint, RequestedEffort: ComboEffortMinimal})
+		require.NoError(t, err)
+		require.Equal(t, []string{ComboEffortMinimal, ComboEffortHigh}, preview.Rows[0].EffortLevels, endpoint)
+		require.Equal(t, endpoint == CompositeRouteEndpointMessages, preview.Rows[0].EffortOmitted, endpoint)
+	}
+}

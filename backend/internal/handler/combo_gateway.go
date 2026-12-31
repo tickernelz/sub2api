@@ -192,8 +192,10 @@ func (r *comboRequestRunner) RunComboAttempt(ctx context.Context, call service.C
 	r.dispatch(attempt)
 
 	r.collectUpstreamErrors(attempt)
+	message := comboFailureMessage(attempt, writer)
 	outcome := r.outcome(ctx, attempt, writer)
 	outcome.Duration = time.Since(startedAt)
+	service.ComboTrialFromContext(ctx).Record(call.Entry, outcome, attempt.GetString(service.OpsUpstreamModelKey), message)
 	if writer.committed {
 		outcome.FirstTokenMs = int(writer.committedAt.Sub(startedAt).Milliseconds())
 	}
@@ -241,6 +243,18 @@ func (r *comboRequestRunner) outcome(ctx context.Context, attempt *gin.Context, 
 		outcome.Reason = "no account could take the request"
 	}
 	return outcome
+}
+
+func comboFailureMessage(attempt *gin.Context, writer *comboAttemptWriter) string {
+	if value, ok := attempt.Get(service.OpsUpstreamErrorsKey); ok {
+		events, _ := value.([]*service.OpsUpstreamErrorEvent)
+		for i := len(events) - 1; i >= 0; i-- {
+			if message := strings.TrimSpace(events[i].Message); message != "" {
+				return message
+			}
+		}
+	}
+	return strings.TrimSpace(gjson.GetBytes(writer.buffer.Bytes(), "error.message").String())
 }
 
 func comboFailureStatus(attempt *gin.Context, writer *comboAttemptWriter, streamErrors []service.OpsStreamError) int {
