@@ -44,10 +44,12 @@ type ComboAttemptCall struct {
 }
 
 func (c ComboAttemptCall) UnusableAccountIDs() map[int64]struct{} {
-	unusable := make(map[int64]struct{}, len(c.FailedAccountIDs)+len(c.Entry.Target.ExcludedAccountIDs))
+	unusable := make(map[int64]struct{}, len(c.FailedAccountIDs)+len(c.Entry.Target.ExcludedAccountIDs)+len(c.Entry.AvoidedAccountIDs))
 	maps.Copy(unusable, c.FailedAccountIDs)
-	for _, accountID := range c.Entry.Target.ExcludedAccountIDs {
-		unusable[accountID] = struct{}{}
+	for _, accountIDs := range [][]int64{c.Entry.Target.ExcludedAccountIDs, c.Entry.AvoidedAccountIDs} {
+		for _, accountID := range accountIDs {
+			unusable[accountID] = struct{}{}
+		}
 	}
 	return unusable
 }
@@ -62,6 +64,7 @@ type ComboExecutionRequest struct {
 	AccessGroupID   int64
 	HasImage        bool
 	HasVideo        bool
+	HasTools        bool
 	RequestedEffort string
 	CanUseGroup     func(ctx context.Context, group *Group) bool
 	Runner          ComboAttemptRunner
@@ -120,6 +123,7 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 			AccessGroupID:   req.AccessGroupID,
 			HasImage:        req.HasImage,
 			HasVideo:        req.HasVideo,
+			HasTools:        req.HasTools,
 			RequestedEffort: req.RequestedEffort,
 			CanUseGroup:     req.CanUseGroup,
 		})

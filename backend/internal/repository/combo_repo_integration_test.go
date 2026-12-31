@@ -50,6 +50,33 @@ func TestComboRepositoryKeepsOneWinnerForConcurrentEdits(t *testing.T) {
 	require.Greater(t, saved.Revision, combo.Revision)
 }
 
+func TestComboRepositoryStoresForcedTargetAndFixedEffort(t *testing.T) {
+	ctx := context.Background()
+	repo := NewComboRepository(integrationDB)
+	combo := newComboIntegrationModel(t, repo, "integration-force")
+	combo.Targets[1].EffortOverride = service.ComboEffortHigh
+	saved, err := repo.Update(ctx, combo, combo.Revision)
+	require.NoError(t, err)
+
+	forced := service.ComboTargetKey{GroupID: 72, ModelID: "model-b"}
+	_, err = repo.UpdateForcedTarget(ctx, combo.ID, forced, saved.Revision-1)
+	require.ErrorIs(t, err, service.ErrComboConflict)
+	_, err = repo.UpdateForcedTarget(ctx, combo.ID, forced, saved.Revision)
+	require.NoError(t, err)
+	routed, err := repo.LookupByKey(ctx, combo.ComboKey)
+	require.NoError(t, err)
+	target, ok := routed.ForcedTarget()
+	require.True(t, ok)
+	require.Equal(t, service.ComboEffortHigh, target.EffortOverride)
+	require.Equal(t, saved.Revision+1, routed.Revision)
+
+	disabled, err := repo.UpdateStatus(ctx, combo.ID, service.ComboStatusDisabled, routed.Revision)
+	require.NoError(t, err)
+	require.Equal(t, []any{service.ComboStatusDisabled, "model-b"}, []any{disabled.Status, disabled.ForcedModelID})
+	_, err = repo.UpdateForcedTarget(ctx, 0, forced, 1)
+	require.ErrorIs(t, err, service.ErrComboNotFound)
+}
+
 func TestComboRepositoryReservesDeletedAliasesAndHidesThem(t *testing.T) {
 	ctx := context.Background()
 	repo := NewComboRepository(integrationDB)

@@ -41,6 +41,7 @@ type ComboPlanRequest struct {
 	AccessGroupID   int64
 	HasImage        bool
 	HasVideo        bool
+	HasTools        bool
 	RequestedEffort string
 	CanUseGroup     func(ctx context.Context, group *Group) bool
 	Now             time.Time
@@ -88,6 +89,7 @@ func (b *ComboPlanBuilder) Rebuild(ctx context.Context, req ComboPlanRequest) (C
 		AccessGroupID:   req.AccessGroupID,
 		HasImage:        req.HasImage,
 		HasVideo:        req.HasVideo,
+		HasTools:        req.HasTools,
 		RequestedEffort: req.RequestedEffort,
 	}, candidates, now)
 

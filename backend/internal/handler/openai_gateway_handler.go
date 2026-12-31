@@ -214,6 +214,9 @@ func resolveOpenAIMessagesDispatchMappedModel(c *gin.Context, apiKey *service.AP
 	if apiKey == nil || apiKey.Group == nil {
 		return ""
 	}
+	if c != nil && c.Request != nil && service.IsComboAttempt(c.Request.Context()) {
+		return ""
+	}
 	// composite 解析到 grok/CN/OpenCode 目标时调度级映射不适用（Group 级映射的
 	// gpt-5.x 默认值是 openai 专属,发给这些上游必错）,模型改写交给账号级 model_mapping。
 	if apiKey.Group.Platform == service.PlatformComposite && c != nil && c.Request != nil {
@@ -331,6 +334,9 @@ func openAIResponsesRequiredCapabilityForRequest(imageIntent bool, needsResponse
 
 func allowOpenAICompatibleMessagesDispatch(c *gin.Context, apiKey *service.APIKey) bool {
 	if apiKey == nil || apiKey.Group == nil {
+		return true
+	}
+	if c != nil && c.Request != nil && service.IsComboAttempt(c.Request.Context()) {
 		return true
 	}
 	if apiKey.Group.Platform == service.PlatformGrok {

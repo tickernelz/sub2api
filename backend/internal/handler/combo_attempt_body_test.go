@@ -128,3 +128,36 @@ func TestBuildComboAttemptBodyDropsUnsupportedEffort(t *testing.T) {
 		t.Fatalf("effort should be omitted, got %s", gjson.GetBytes(body, "output_config.effort").Raw)
 	}
 }
+
+func TestBuildComboAttemptBodyDropsSettingsTheModelRefuses(t *testing.T) {
+	for _, tc := range []struct{ name, model, endpoint, body, want string }{
+		{
+			"claude sampling and thinking budget", "claude-opus-5-6", service.CompositeRouteEndpointMessages,
+			`{"model":"x","temperature":0.2,"top_k":5,"thinking":{"type":"enabled","budget_tokens":2048},"messages":[]}`,
+			`{"model":"m","thinking":{"type":"adaptive"},"messages":[]}`,
+		},
+		{
+			"claude without thinking", "claude-opus-5-6", service.CompositeRouteEndpointMessages,
+			`{"model":"x","thinking":{"type":"disabled"},"messages":[]}`, `{"model":"m","messages":[]}`,
+		},
+		{
+			"older claude keeps sampling", "claude-opus-4-5", service.CompositeRouteEndpointMessages,
+			`{"model":"x","temperature":0.2,"messages":[]}`, `{"model":"m","temperature":0.2,"messages":[]}`,
+		},
+		{
+			"model that always reasons", "gpt-6.1-sol", service.CompositeRouteEndpointChatCompletions,
+			`{"model":"x","reasoning_effort":"none","messages":[]}`, `{"model":"m","messages":[],"reasoning_effort":"low"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := service.ComboPlanEntry{Target: service.ComboTarget{GroupID: 1, ModelID: "m"}, UpstreamModels: []string{tc.model}}
+			body, err := buildComboAttemptBody([]byte(tc.body), tc.endpoint, entry, &service.ComboModel{})
+			if err != nil {
+				t.Fatalf("buildComboAttemptBody: %v", err)
+			}
+			if string(body) != tc.want {
+				t.Fatalf("body = %s, want %s", body, tc.want)
+			}
+		})
+	}
+}

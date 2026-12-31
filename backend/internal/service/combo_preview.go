@@ -30,7 +30,9 @@ type ComboPreviewRow struct {
 	UnmatchedModels   []string   `json:"unmatched_models"`
 	TargetEffort      string     `json:"target_effort"`
 	EffectiveEffort   string     `json:"effective_effort"`
+	EffortForced      bool       `json:"effort_forced"`
 	EffortOmitted     bool       `json:"effort_omitted"`
+	Forced            bool       `json:"forced"`
 	RestingUntil      *time.Time `json:"resting_until,omitempty"`
 }
 
@@ -61,6 +63,7 @@ func buildComboPreview(combo *ComboModel, req ComboRequest, candidates map[Combo
 	for _, skip := range plan.Skipped {
 		skipped[ComboKeyForTarget(skip.Target)] = skip.Reason
 	}
+	forced, hasForced := combo.ForcedTarget()
 	for index, target := range combo.Targets {
 		key := ComboKeyForTarget(target)
 		candidate := candidates[key]
@@ -82,6 +85,7 @@ func buildComboPreview(combo *ComboModel, req ComboRequest, candidates map[Combo
 			EffortKnown:       candidate.EffortKnown,
 			RegistryModels:    append([]string{}, candidate.RegistryModels...),
 			UnmatchedModels:   append([]string{}, candidate.UnmatchedModels...),
+			Forced:            hasForced && ComboKeyForTarget(forced) == key,
 		}
 		if !candidate.RestingUntil.IsZero() {
 			until := candidate.RestingUntil
@@ -95,6 +99,7 @@ func buildComboPreview(combo *ComboModel, req ComboRequest, candidates map[Combo
 			}
 			row.TargetEffort = entry.Effort.Target
 			row.EffectiveEffort = entry.Effort.Effective
+			row.EffortForced = entry.Effort.Forced
 			row.EffortOmitted = entry.Effort.Omitted
 		} else {
 			row.SkipReason = skipped[key]

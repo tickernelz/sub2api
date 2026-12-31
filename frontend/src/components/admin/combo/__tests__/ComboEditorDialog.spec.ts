@@ -44,9 +44,11 @@ const savedCombo: ComboModel = {
   system_instruction: '',
   scope_all_groups: true,
   access_group_ids: null,
+  forced_group_id: 0,
+  forced_model_id: '',
   targets: [
-    { id: 1, combo_id: 7, position: 1, group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null, excluded_account_ids: [] },
-    { id: 2, combo_id: 7, position: 2, group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null, excluded_account_ids: [] }
+    { id: 1, combo_id: 7, position: 1, group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null, effort_override: '', excluded_account_ids: [] },
+    { id: 2, combo_id: 7, position: 2, group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null, effort_override: '', excluded_account_ids: [] }
   ],
   updated_at: ''
 }
@@ -89,8 +91,8 @@ describe('ComboEditorDialog', () => {
     expect(id).toBe(7)
     expect(payload.revision).toBe(3)
     expect(payload.targets).toEqual([
-      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null, excluded_account_ids: [] },
-      { group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null, excluded_account_ids: [] }
+      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null, effort_override: '', excluded_account_ids: [] },
+      { group_id: 1, model_id: 'model-a', vision_mode: 'auto', video_mode: 'auto', registry_model: '', effort_levels: null, effort_override: '', excluded_account_ids: [] }
     ])
     expect(wrapper.emitted('saved')).toHaveLength(1)
   })
@@ -223,8 +225,8 @@ describe('ComboTargetList', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(api.update.mock.calls[0][1].targets).toEqual([
-      { group_id: 1, model_id: 'model-a', vision_mode: 'yes', video_mode: 'auto', registry_model: '', effort_levels: null, excluded_account_ids: [] },
-      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'no', registry_model: '', effort_levels: null, excluded_account_ids: [] }
+      { group_id: 1, model_id: 'model-a', vision_mode: 'yes', video_mode: 'auto', registry_model: '', effort_levels: null, effort_override: '', excluded_account_ids: [] },
+      { group_id: 2, model_id: 'model-b', vision_mode: 'auto', video_mode: 'no', registry_model: '', effort_levels: null, effort_override: '', excluded_account_ids: [] }
     ])
   })
 
@@ -293,6 +295,29 @@ describe('ComboTargetList', () => {
     expect(api.update.mock.calls[0][1].targets.map((target: ComboTargetInput) => target.excluded_account_ids)).toEqual([[4, 9], []])
   })
 
+  it('saves a fixed effort and the forced model, and releases it with its row', async () => {
+    api.update.mockResolvedValue(savedCombo)
+    const wrapper = mountEditor()
+    await flushPromises()
+    await wrapper.get('[data-test="combo-effort-override-1"]').setValue('high')
+    const force = wrapper.get('[data-test="combo-force-1"]')
+    expect(force.attributes('aria-pressed')).toBe('false')
+    await force.trigger('click')
+    expect(force.attributes('aria-pressed')).toBe('true')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.update.mock.calls[0][1]).toMatchObject({
+      forced_group_id: 2,
+      forced_model_id: 'model-b',
+      targets: [{ effort_override: '' }, { effort_override: 'high' }]
+    })
+
+    await wrapper.get('[data-test="combo-target-1"] [aria-label^="admin.combos.editor.removeTarget"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.update.mock.calls[1][1]).toMatchObject({ forced_group_id: 0, forced_model_id: '' })
+  })
+
   it('keeps keyboard focus on the moved row and announces its position', async () => {
     const wrapper = mount(ComboTargetList, {
       props: {
@@ -316,7 +341,7 @@ describe('comboForm', () => {
   })
 
   it('rejects a model ID that points at its own target', () => {
-    const form = { ...emptyComboForm(), comboKey: 'model-a', targets: [{ group_id: 1, model_id: 'Model-A', vision_mode: 'auto' as const, video_mode: 'auto' as const, registry_model: '', effort_levels: null, excluded_account_ids: [] }] }
+    const form = { ...emptyComboForm(), comboKey: 'model-a', targets: [{ group_id: 1, model_id: 'Model-A', vision_mode: 'auto' as const, video_mode: 'auto' as const, registry_model: '', effort_levels: null, effort_override: '' as const, excluded_account_ids: [] }] }
     expect(validateComboForm(form)).toEqual({ comboKey: 'keySelfReference' })
   })
 
@@ -324,8 +349,9 @@ describe('comboForm', () => {
     const request = comboPreviewRequestFrom(emptyComboForm(), {
       endpoint: 'responses',
       media: 'image_video',
+      tools: true,
       requestedEffort: 'max'
     })
-    expect(request).toMatchObject({ has_image: true, has_video: true, endpoint: 'responses', requested_effort: 'max' })
+    expect(request).toMatchObject({ has_image: true, has_video: true, has_tools: true, endpoint: 'responses', requested_effort: 'max' })
   })
 })

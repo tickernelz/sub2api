@@ -15,6 +15,7 @@ const (
 	ComboStatusActive   = "active"
 	ComboStatusDisabled = "disabled"
 
+	ComboEffortNone    = "none"
 	ComboEffortMinimal = "minimal"
 	ComboEffortLow     = "low"
 	ComboEffortMedium  = "medium"
@@ -28,6 +29,7 @@ const (
 
 	comboKeyMaxLen    = 100
 	comboTargetsLimit = 50
+	comboCopiesLimit  = 100
 
 	comboRegistryModelMaxLen = 200
 )
@@ -42,6 +44,8 @@ var (
 )
 
 var comboKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,99}$`)
+
+var comboCopySuffix = regexp.MustCompile(`[- ]copy([- ][0-9]+)?$`)
 
 var comboEffortLadder = []string{
 	ComboEffortMinimal,
@@ -63,7 +67,9 @@ type ComboTarget struct {
 	// RegistryModel is the registry model picked by hand; empty matches automatically.
 	RegistryModel string `json:"registry_model"`
 	// EffortLevels lists the levels set by hand; nil detects them.
-	EffortLevels       []string  `json:"effort_levels"`
+	EffortLevels []string `json:"effort_levels"`
+	// EffortOverride fixes the effort sent for this target; empty follows the request.
+	EffortOverride     string    `json:"effort_override"`
 	ExcludedAccountIDs []int64   `json:"excluded_account_ids"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
@@ -81,6 +87,8 @@ type ComboModel struct {
 	AllowVideoRead    bool          `json:"allow_video_read"`
 	SystemInstruction string        `json:"system_instruction"`
 	ScopeAllGroups    bool          `json:"scope_all_groups"`
+	ForcedGroupID     int64         `json:"forced_group_id"`
+	ForcedModelID     string        `json:"forced_model_id"`
 	AccessGroupIDs    []int64       `json:"access_group_ids"`
 	Targets           []ComboTarget `json:"targets"`
 	CreatedBy         *int64        `json:"created_by,omitempty"`
@@ -98,6 +106,8 @@ type ComboSummary struct {
 	AllowVision    bool         `json:"allow_vision"`
 	AllowVideoRead bool         `json:"allow_video_read"`
 	ScopeAllGroups bool         `json:"scope_all_groups"`
+	ForcedGroupID  int64        `json:"forced_group_id"`
+	ForcedModelID  string       `json:"forced_model_id"`
 	TargetCount    int          `json:"target_count"`
 	FirstTarget    *ComboTarget `json:"first_target,omitempty"`
 	UpdatedAt      time.Time    `json:"updated_at"`
@@ -225,6 +235,15 @@ func ValidateComboModel(combo *ComboModel) error {
 			}
 			target.EffortLevels = orderedEffortLevels(target.EffortLevels)
 		}
+		if raw := strings.TrimSpace(target.EffortOverride); raw != "" {
+			normalized := NormalizeComboEffort(raw)
+			if normalized == "" {
+				return fmt.Errorf("%w: target %d has an unknown effort override %q", ErrComboInvalid, i+1, raw)
+			}
+			target.EffortOverride = normalized
+		} else {
+			target.EffortOverride = ""
+		}
 		target.ExcludedAccountIDs = uniqueComboIDs(target.ExcludedAccountIDs)
 		slices.Sort(target.ExcludedAccountIDs)
 		if strings.EqualFold(target.ModelID, combo.ComboKey) {
@@ -235,6 +254,14 @@ func ValidateComboModel(combo *ComboModel) error {
 			return fmt.Errorf("%w: group %d and model %q appear more than once", ErrComboInvalid, target.GroupID, target.ModelID)
 		}
 		seenPair[pair] = struct{}{}
+	}
+	combo.ForcedModelID = strings.TrimSpace(combo.ForcedModelID)
+	if combo.ForcedGroupID > 0 {
+		if _, ok := combo.TargetByGroupModel(combo.ForcedGroupID, combo.ForcedModelID); !ok {
+			combo.ForcedGroupID, combo.ForcedModelID = 0, ""
+		}
+	} else {
+		combo.ForcedModelID = ""
 	}
 	combo.AccessGroupIDs = uniqueComboIDs(combo.AccessGroupIDs)
 	if !combo.ScopeAllGroups && len(combo.AccessGroupIDs) == 0 {
@@ -289,6 +316,14 @@ func (combo *ComboModel) TargetByGroupModel(groupID int64, modelID string) (Comb
 
 func (t ComboTarget) excludesAccount(accountID int64) bool {
 	return slices.Contains(t.ExcludedAccountIDs, accountID)
+}
+
+// ForcedTarget returns the target new requests try first, if the admin forced one.
+func (combo *ComboModel) ForcedTarget() (ComboTarget, bool) {
+	if combo == nil || combo.ForcedGroupID <= 0 || strings.TrimSpace(combo.ForcedModelID) == "" {
+		return ComboTarget{}, false
+	}
+	return combo.TargetByGroupModel(combo.ForcedGroupID, combo.ForcedModelID)
 }
 
 func (combo *ComboModel) Active() bool {

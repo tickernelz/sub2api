@@ -688,7 +688,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		return
 	}
 	poolDenials := newCompositePoolPlatformDenials()
-	if isPoolRequest && !apiKey.Group.AllowMessagesDispatch {
+	if isPoolRequest && !apiKey.Group.AllowMessagesDispatch && !service.IsComboAttempt(c.Request.Context()) {
 		// 与 OpenAI handler 的 allowOpenAICompatibleMessagesDispatch 同语义：openai 账号承接
 		// /v1/messages 受分组开关控制（grok / 多协议供应商豁免），关闭时整平台屏蔽 openai。
 		poolDenials.deny(service.PlatformOpenAI)
@@ -820,7 +820,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				c, currentAPIKey, schedAPIKey, c.Request.Context(), schedChannelMapping, reqModel, schedReqModel, isPoolRequest, poolDenials, selection)
 			if switchedGroup && compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) {
 				bindOpenAIReasoningEffortPolicyForMessagesRequest(c, schedAPIKey, body)
-				if !schedAPIKey.Group.AllowMessagesDispatch {
+				if !schedAPIKey.Group.AllowMessagesDispatch && !service.IsComboAttempt(c.Request.Context()) {
 					if !isPoolRequest && account.Platform == service.PlatformOpenAI {
 						releaseCompositePoolSelection(selection)
 						h.gatewayService.ReleaseAccountSession(context.Background(), account, sessionKey)
@@ -868,7 +868,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				attemptPolicy = evaluateCompositePoolAttemptPolicyForBillingGroup(
 					c.Request.Context(), h.billingCacheService, h.openAIGatewayService, currentAPIKey, schedAPIKey, currentSubscription, account, reqModel, false)
 				isPoolAttempt = true
-				if isPoolRequest && !schedAPIKey.Group.AllowMessagesDispatch && account.Platform == service.PlatformOpenAI {
+				if isPoolRequest && !schedAPIKey.Group.AllowMessagesDispatch && account.Platform == service.PlatformOpenAI && !service.IsComboAttempt(c.Request.Context()) {
 					attemptPolicy.Failure.MessagesDispatchForbidden = true
 				}
 				if attemptPolicy.Failure.denied() {

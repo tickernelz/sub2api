@@ -19,6 +19,14 @@ To keep a combo from using some accounts of a group, open **Accounts** on the mo
 
 Every attempt reads the latest saved configuration. Editing, disabling or deleting a combo never cuts off an attempt that is already running.
 
+## Force one model
+
+Use the lightning button in the combo list to make new requests try one model first without changing the priority order. It takes effect on the next request; requests already running finish on their current model. If the forced model is resting, has no ready account, cannot read the request or fails, the priority order takes over. Choose **Follow the priority order** to release it. The editor has the same button on every model row, saved with the rest of the combo.
+
+## Duplicate a combo
+
+**Duplicate and edit** saves a draft copy with every setting and model under a free model ID, such as `work-assistant-copy`, and opens it in the editor. The original does not change.
+
 ## Supported APIs
 
 | API | Paths |
@@ -29,7 +37,9 @@ Every attempt reads the latest saved configuration. Editing, disabling or deleti
 
 Responses over WebSocket and other endpoints reject combo names. Active combos appear in `/v1/models` for keys that can use them.
 
-An OpenAI group serves `/v1/messages` only when **Allow /v1/messages dispatch** is on in its group settings. Otherwise its models are skipped for that API and the next model answers.
+Every API reaches every model. The request and the answer are converted when the account behind a model speaks another API, and no group setting is needed: **Allow /v1/messages dispatch** and its model mapping apply only to requests that name a model directly. Token counts are estimated locally when the provider cannot count them.
+
+Some GPT-6 models call tools only through the Responses API, or lose reasoning over Chat Completions. A request with tools then uses accounts that support Responses. If the group has none, GPT-6 Sol and Luna answer without reasoning, and stricter models are skipped so the next model answers.
 
 ```bash
 curl https://your-host/v1/chat/completions \
@@ -45,6 +55,7 @@ curl https://your-host/v1/chat/completions \
 - **Reads images / Reads video** on each model decides whether it receives them. *Automatic* follows the account's `image_input_models`, then the model details below. Choose *Yes* or *No* to set it yourself.
 - **Video** is offered only for models whose accounts can pass it on unchanged, which needs the same API type on both sides. Other API types skip the model for video instead of dropping the attachment.
 - **Reasoning effort** follows `minimal < low < medium < high < xhigh < max`. Each model receives the highest level it supports without exceeding the requested one, calculated again for every attempt.
+- **Effort sent** on each model fixes one level. It is always sent, whether the client asks for more, for less or for nothing. The only exception is a tool call that the model can answer only without reasoning: the other models are tried first.
 
 ### Model details
 
@@ -57,6 +68,10 @@ A model is matched by the name sent upstream, after account mapping:
 3. what at least 80% of the listed providers agree on.
 
 When several accounts serve a model, only the levels all of them accept are used. A name that matches nothing, or matches more than one model, is shown as not known and its effort is not sent. Open **Model details** on the row to match it with a listed model or to set the levels yourself. The labels show the source: automatic, matched or custom.
+
+### Settings a model refuses
+
+Newer Claude models refuse a custom temperature, `top_p`, `top_k` or a fixed thinking budget. A combo leaves those settings out for these models instead of failing. Models that cannot turn reasoning off receive `low` when the client asks for none.
 
 ## Access and billing
 

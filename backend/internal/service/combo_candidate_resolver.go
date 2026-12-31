@@ -108,6 +108,8 @@ func buildComboTargetCandidate(registry *ModelRegistry, target ComboTarget, grou
 		ready++
 		candidate.ReadyAccountIDs = append(candidate.ReadyAccountIDs, account.ID)
 		model := comboAccountUpstreamModel(account, target.ModelID)
+		candidate.UpstreamModels = appendUnique(candidate.UpstreamModels, model)
+		candidate.recordToolLimits(account, model)
 		capabilities := comboModelCapabilities(registry, target, account, model)
 		efforts.add(capabilities)
 		candidate.recordRegistryMatch(target, model, capabilities)
@@ -206,18 +208,11 @@ func comboGroupEndpoints(group *Group) []string {
 		CompositeRouteEndpointChatCompletions,
 		CompositeRouteEndpointResponses,
 	} {
-		if ComboEndpointSupportsTargetPlatform(group.Platform, endpoint) && !comboMessagesDispatchDisabled(group, endpoint) {
+		if ComboEndpointSupportsTargetPlatform(group.Platform, endpoint) {
 			endpoints = append(endpoints, endpoint)
 		}
 	}
 	return endpoints
-}
-
-func comboMessagesDispatchDisabled(group *Group, endpoint string) bool {
-	if group == nil || group.AllowMessagesDispatch || group.Platform != PlatformOpenAI {
-		return false
-	}
-	return endpoint == CompositeRouteEndpointMessages || endpoint == CompositeRouteEndpointCountTokens
 }
 
 func comboEffortLevelsByEndpoint(levels []string) map[string][]string {
@@ -280,17 +275,22 @@ func comboPlatformModelAssumesVision(platform, model string) bool {
 	return strings.HasPrefix(lower, "gemini-") || strings.HasPrefix(lower, "claude-") || strings.HasPrefix(lower, "imagen-")
 }
 
+func comboInboundProtocol(endpoint string) string {
+	switch endpoint {
+	case CompositeRouteEndpointChatCompletions:
+		return APIProtocolChatCompletions
+	case CompositeRouteEndpointResponses:
+		return APIProtocolResponses
+	default:
+		return APIProtocolAnthropic
+	}
+}
+
 func comboAccountForwardsVideoUnchanged(account *Account, endpoint string) bool {
 	if account.Type != AccountTypeAPIKey || account.IsGrok() {
 		return false
 	}
-	inbound := APIProtocolAnthropic
-	switch endpoint {
-	case CompositeRouteEndpointChatCompletions:
-		inbound = APIProtocolChatCompletions
-	case CompositeRouteEndpointResponses:
-		inbound = APIProtocolResponses
-	}
+	inbound := comboInboundProtocol(endpoint)
 	if account.Platform == PlatformAnthropic {
 		return inbound == APIProtocolAnthropic
 	}

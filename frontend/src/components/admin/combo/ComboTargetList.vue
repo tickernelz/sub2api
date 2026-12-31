@@ -29,7 +29,10 @@
             {{ index + 1 }}
           </span>
           <div class="min-w-0 flex-1">
-            <p class="break-all text-sm font-medium text-gray-900 dark:text-white">{{ target.model_id }}</p>
+            <p class="break-all text-sm font-medium text-gray-900 dark:text-white">
+              {{ target.model_id }}
+              <span v-if="isComboTarget(target, forced)" class="combo-chip combo-chip-forced ml-1 text-xs">{{ t('admin.combos.force.badge') }}</span>
+            </p>
             <p class="mt-0.5 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
               <PlatformIcon v-if="groupOf(target)" :platform="groupOf(target)!.platform" size="xs" />
               <span class="break-words">{{ groupOf(target)?.name ?? t('admin.combos.editor.unknownGroup', { id: target.group_id }) }}</span>
@@ -86,12 +89,28 @@
                   <option v-for="mode in capabilityModes" :key="mode" :value="mode">{{ t(`admin.combos.capability.modes.${mode}`) }}</option>
                 </select>
               </label>
+              <label class="flex items-center gap-2">
+                {{ t('admin.combos.editor.effortOverride') }}
+                <select
+                  class="input w-auto py-1 text-xs"
+                  :value="target.effort_override"
+                  :aria-label="t('admin.combos.editor.effortOverrideFor', { model: target.model_id })"
+                  :data-test="`combo-effort-override-${index}`"
+                  @change="update(index, { effort_override: ($event.target as HTMLSelectElement).value as ComboEffort | '' })"
+                >
+                  <option value="">{{ t('admin.combos.editor.effortFollow') }}</option>
+                  <option v-for="level in COMBO_EFFORTS" :key="level" :value="level">{{ t('admin.combos.editor.effortAlways', { level }) }}</option>
+                </select>
+              </label>
             </div>
+            <p v-if="overrideUnlisted(target)" class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+              {{ t('admin.combos.editor.effortOverrideUnlisted', { level: target.effort_override }) }}
+            </p>
             <p v-if="videoHint(target)" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ videoHint(target) }}</p>
             <ComboTargetAccounts :target="target" :index="index" @change="update(index, $event)" />
             <ComboModelDetails v-if="rowOf(target)" :target="target" :row="rowOf(target)!" :index="index" @change="update(index, $event)" />
           </div>
-          <div class="flex flex-shrink-0 items-center">
+          <div class="flex max-w-[4.5rem] flex-shrink-0 flex-wrap items-center sm:max-w-none">
             <button
               :ref="(element) => registerButton(target, 'up', element)"
               type="button"
@@ -111,6 +130,18 @@
               @click="move(index, index + 1, 'down')"
             >
               <Icon name="arrowDown" size="sm" />
+            </button>
+            <button
+              type="button"
+              class="combo-row-button"
+              :class="isComboTarget(target, forced) ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300' : ''"
+              :aria-pressed="isComboTarget(target, forced)"
+              :aria-label="t('admin.combos.force.toggle', { model: target.model_id })"
+              :title="t('admin.combos.force.toggle', { model: target.model_id })"
+              :data-test="`combo-force-${index}`"
+              @click="toggleForced(target)"
+            >
+              <Icon name="bolt" size="sm" />
             </button>
             <button
               type="button"
@@ -137,8 +168,8 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import ComboModelDetails from './ComboModelDetails.vue'
 import ComboTargetAccounts from './ComboTargetAccounts.vue'
 import type { AdminGroup } from '@/types'
-import type { ComboCapabilityMode, ComboPreviewRow, ComboTargetInput, ComboTargetMetrics } from '@/api/admin/combos'
-import { comboTargetKey, formatComboDuration, formatComboRate, moveComboTarget } from './comboForm'
+import type { ComboCapabilityMode, ComboEffort, ComboPreviewRow, ComboTargetInput, ComboTargetMetrics, ComboTargetRef } from '@/api/admin/combos'
+import { COMBO_EFFORTS, comboTargetKey, formatComboDuration, formatComboRate, isComboTarget, moveComboTarget } from './comboForm'
 
 type Direction = 'up' | 'down'
 
@@ -154,6 +185,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', value: ComboTargetInput[]): void
 }>()
+
+const forced = defineModel<ComboTargetRef | null>('forced', { default: null })
 
 const { t } = useI18n()
 const announcement = ref('')
@@ -226,6 +259,15 @@ function setMode(index: number, field: 'vision_mode' | 'video_mode', event: Even
   update(index, { [field]: (event.target as HTMLSelectElement).value as ComboCapabilityMode })
 }
 
+function overrideUnlisted(target: ComboTargetInput) {
+  const row = rowOf(target)
+  return Boolean(target.effort_override && row?.effort_known && !row.effort_levels.includes(target.effort_override))
+}
+
+function toggleForced(target: ComboTargetInput) {
+  forced.value = isComboTarget(target, forced.value) ? null : { group_id: target.group_id, model_id: target.model_id }
+}
+
 function readyClass(row: ComboPreviewRow) {
   if (row.ready_accounts === 0) return 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300'
   if (row.ready_accounts < row.total_accounts) return 'bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
@@ -260,6 +302,7 @@ async function move(from: number, to: number, direction: Direction) {
 
 function remove(index: number) {
   const target = props.modelValue[index]
+  if (isComboTarget(target, forced.value)) forced.value = null
   emit('update:modelValue', props.modelValue.filter((_, position) => position !== index))
   announcement.value = t('admin.combos.editor.removed', { model: target.model_id })
 }
@@ -271,6 +314,9 @@ function remove(index: number) {
 }
 .combo-chip-neutral {
   @apply bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-gray-300;
+}
+.combo-chip-forced {
+  @apply bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300;
 }
 .combo-chip-warning {
   @apply bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300;

@@ -81,7 +81,8 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, true, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, APIProtocolAnthropic, routingModel) {
+	protocol := s.resolveUpstreamProtocolFor(ctx, account, APIProtocolAnthropic, routingModel)
+	switch s.toolCallProtocol(ctx, account, protocol, routingModel, body, defaultMappedModel) {
 	case APIProtocolAnthropic:
 		if err := RefuseUnresumableUpstream(c); err != nil {
 			return nil, err

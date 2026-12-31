@@ -166,7 +166,11 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, inbound, routingModel) {
+	protocol := s.resolveUpstreamProtocolFor(ctx, account, inbound, routingModel)
+	if !isResponsesShape {
+		protocol = s.toolCallProtocol(ctx, account, protocol, routingModel, body, defaultMappedModel)
+	}
+	switch protocol {
 	case APIProtocolAnthropic:
 		if convertResponsesShape {
 			if err := RefuseUnresumableUpstream(c); err != nil {

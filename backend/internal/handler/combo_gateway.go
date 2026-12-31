@@ -123,6 +123,7 @@ func (h *GatewayHandler) serveCombo(c *gin.Context, alias string, body []byte, d
 		AccessGroupID:   apiKey.Group.ID,
 		HasImage:        media.HasImage,
 		HasVideo:        media.HasVideo,
+		HasTools:        comboRequestHasTools(body, endpoint),
 		RequestedEffort: comboRequestedEffort(body, endpoint),
 		CanUseGroup:     canUseGroup,
 		Runner:          runner,
@@ -345,7 +346,7 @@ func comboRejectStatus(reason string) int {
 	case service.ComboSkipReasonComboInactive, service.ComboSkipReasonGroupNotAllowed, service.ComboSkipReasonModelNotAllowed:
 		return http.StatusNotFound
 	case service.ComboSkipReasonComboMediaDenied, service.ComboSkipReasonVisionUnsupported, service.ComboSkipReasonVideoUnsupported, service.ComboSkipReasonVideoEndpoint,
-		service.ComboSkipReasonEndpoint, service.ComboSkipReasonMessagesDispatch, service.ComboSkipReasonReasoningRequired:
+		service.ComboSkipReasonEndpoint, service.ComboSkipReasonToolsNeedResponses, service.ComboSkipReasonReasoningRequired:
 		return http.StatusBadRequest
 	default:
 		return http.StatusServiceUnavailable
@@ -364,8 +365,10 @@ func comboRejectMessage(alias, reason string) string {
 		return fmt.Sprintf("No model in combo %q can read video", alias)
 	case service.ComboSkipReasonVideoEndpoint:
 		return fmt.Sprintf("No model in combo %q can read video through this API", alias)
-	case service.ComboSkipReasonEndpoint, service.ComboSkipReasonMessagesDispatch:
+	case service.ComboSkipReasonEndpoint:
 		return fmt.Sprintf("No model in combo %q supports this API", alias)
+	case service.ComboSkipReasonToolsNeedResponses:
+		return fmt.Sprintf("No model in combo %q can call tools: its accounts only support Chat Completions and the model needs Responses for tool calls", alias)
 	case service.ComboSkipReasonReasoningRequired:
 		return fmt.Sprintf("No model in combo %q supports the required reasoning effort", alias)
 	default:
