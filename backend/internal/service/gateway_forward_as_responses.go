@@ -621,6 +621,22 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		}
 	}
 
+	result := func() *ForwardResult {
+		return &ForwardResult{
+			UpstreamResponseModel:         observer.Model(),
+			UpstreamResponseModelConflict: observer.Conflict(),
+			UpstreamResponseServiceTier:   observer.ServiceTier(),
+			RequestID:                     requestID,
+			UpstreamHeaders:               resp.Header,
+			Usage:                         usage,
+			Model:                         originalModel,
+			UpstreamModel:                 mappedModel,
+			ReasoningEffort:               reasoningEffort,
+			Stream:                        false,
+			Duration:                      time.Since(startTime),
+		}
+	}
+
 	streamStatus.readErr = scanner.Err()
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
@@ -632,19 +648,15 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 			return nil, retryErr
 		}
 		writeResponsesError(c, statusCode, errCode, failure.message)
-		return &ForwardResult{
-			UpstreamResponseModel:         observer.Model(),
-			UpstreamResponseModelConflict: observer.Conflict(),
-			UpstreamResponseServiceTier:   observer.ServiceTier(),
-			RequestID:                     requestID, UpstreamHeaders: resp.Header, Usage: usage,
-			Model: originalModel, UpstreamModel: mappedModel, ReasoningEffort: reasoningEffort,
-			Duration: time.Since(startTime),
-		}, failure.err
+		return result(), failure.err
 	}
 
 	if finalResp == nil {
 		writeResponsesError(c, http.StatusBadGateway, "server_error", "Upstream stream ended without a response")
 		return nil, fmt.Errorf("upstream stream ended without response")
+	}
+	if refusedWithoutAnswer(finalResp) {
+		return result(), writeResponsesRefusal(c)
 	}
 
 	// Update usage from accumulated delta
@@ -677,19 +689,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		c.JSON(http.StatusOK, responsesResp)
 	}
 
-	return &ForwardResult{
-		UpstreamResponseModel:         observer.Model(),
-		UpstreamResponseModelConflict: observer.Conflict(),
-		UpstreamResponseServiceTier:   observer.ServiceTier(),
-		RequestID:                     requestID,
-		UpstreamHeaders:               resp.Header,
-		Usage:                         usage,
-		Model:                         originalModel,
-		UpstreamModel:                 mappedModel,
-		ReasoningEffort:               reasoningEffort,
-		Stream:                        false,
-		Duration:                      time.Since(startTime),
-	}, nil
+	return result(), nil
 }
 
 // handleResponsesStreamingResponse reads Anthropic SSE events from upstream,
@@ -724,6 +724,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	var firstTokenMs *int
 	firstChunk := true
 	writerSizeBeforeStream := c.Writer.Size()
+	var reply claudeReplyGate
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_responses", requestID)
 	defer stream.stop()
@@ -746,33 +747,8 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		}
 	}
 
-	// processEvent handles a single parsed Anthropic SSE event.
-	processEvent := func(event *apicompat.AnthropicStreamEvent) {
-		if firstChunk && event.Type != "ping" {
-			firstChunk = false
-			ms := int(time.Since(startTime).Milliseconds())
-			firstTokenMs = &ms
-		}
-
-		// Extract usage from message_delta
-		if event.Type == "message_delta" && event.Usage != nil {
-			mergeAnthropicUsage(&usage, *event.Usage)
-		}
-		// Also capture usage from message_start
-		if event.Type == "message_start" && event.Message != nil {
-			mergeAnthropicUsage(&usage, event.Message.Usage)
-		}
-		if stream.clientDisconnected {
-			return
-		}
-
-		// Keep the terminal Responses usage aligned with the normalized billing
-		// buckets. Normalize the converter input too, so message handlers cannot
-		// restore the provider's overlapping raw input total.
+	convertEvent := func(event *apicompat.AnthropicStreamEvent) {
 		syncAnthropicResponsesUsage(state, usage)
-		normalizeAnthropicEventUsageForResponses(event, usage)
-
-		// Convert to Responses events
 		events := apicompat.AnthropicEventToResponsesEvents(event, state)
 		for _, evt := range events {
 			payload, err := json.Marshal(evt)
@@ -805,6 +781,40 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		}
 	}
 
+	// processEvent handles a single parsed Anthropic SSE event.
+	processEvent := func(event *apicompat.AnthropicStreamEvent) {
+		if firstChunk && event.Type != "ping" {
+			firstChunk = false
+			ms := int(time.Since(startTime).Milliseconds())
+			firstTokenMs = &ms
+		}
+
+		// Extract usage from message_delta
+		if event.Type == "message_delta" && event.Usage != nil {
+			mergeAnthropicUsage(&usage, *event.Usage)
+		}
+		// Also capture usage from message_start
+		if event.Type == "message_start" && event.Message != nil {
+			mergeAnthropicUsage(&usage, event.Message.Usage)
+		}
+		if stream.clientDisconnected {
+			return
+		}
+
+		// Keep the terminal Responses usage aligned with the normalized billing
+		// buckets. Normalize the converter input too, so message handlers cannot
+		// restore the provider's overlapping raw input total.
+		normalizeAnthropicEventUsageForResponses(event, usage)
+
+		opening, admitted := reply.admit(event)
+		if opening != nil {
+			convertEvent(opening)
+		}
+		if admitted && !stream.clientDisconnected {
+			convertEvent(event)
+		}
+	}
+
 	finalizeStream := func() (*ForwardResult, error) {
 		if failure := stream.failure(); failure != nil {
 			return finishAnthropicCompatStreamFailure(c, writerSizeBeforeStream, failure, resultWithUsage(), func() {
@@ -813,6 +823,12 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		}
 		if stream.clientDisconnected {
 			return resultWithUsage(), nil
+		}
+		if reply.refused {
+			return resultWithUsage(), writeResponsesStreamRefusal(c, state, clientToolRestorer)
+		}
+		if opening := reply.release(); opening != nil {
+			convertEvent(opening)
 		}
 		if finalEvents := apicompat.FinalizeAnthropicResponsesStream(state); len(finalEvents) > 0 {
 			for _, evt := range finalEvents {

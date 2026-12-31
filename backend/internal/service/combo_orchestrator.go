@@ -105,6 +105,7 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 	attemptsByTarget := make(map[ComboTargetKey]int)
 	failedAccounts := make(map[ComboTargetKey]map[int64]struct{})
 	exhausted := make(map[ComboTargetKey]struct{})
+	claudeRefused := false
 	totalLimit := maxAttempts * comboTargetsLimit
 	var lastOutcome ComboAttemptOutcome
 
@@ -148,7 +149,7 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 			result.Outcome = lastOutcome
 			return result
 		}
-		entry, ok := nextComboEntry(plan, exhausted, attemptsByTarget, maxAttempts)
+		entry, ok := nextComboEntry(plan, exhausted, attemptsByTarget, maxAttempts, claudeRefused)
 		if !ok {
 			if !result.Attempted {
 				result.Rejected = true
@@ -221,6 +222,7 @@ func (o *ComboOrchestrator) Execute(ctx context.Context, req ComboExecutionReque
 		record.Outcome = "failure"
 		record.ErrorClass = decision.ErrorClass
 		result.LastErrorClass = decision.ErrorClass
+		claudeRefused = claudeRefused || decision.ErrorClass == ComboErrorClassRefused
 		if record.Reason == "" {
 			record.Reason = decision.Reason
 		}
@@ -284,6 +286,7 @@ func nextComboEntry(
 	exhausted map[ComboTargetKey]struct{},
 	attemptsByTarget map[ComboTargetKey]int,
 	maxAttempts int,
+	skipClaude bool,
 ) (ComboPlanEntry, bool) {
 	for _, entry := range plan.Entries {
 		key := ComboKeyForTarget(entry.Target)
@@ -291,6 +294,9 @@ func nextComboEntry(
 			continue
 		}
 		if attemptsByTarget[key] >= maxAttempts {
+			continue
+		}
+		if skipClaude && (isClaudeModelName(entry.Target.ModelID) || isClaudeModelName(entry.UpstreamModels...)) {
 			continue
 		}
 		return entry, true

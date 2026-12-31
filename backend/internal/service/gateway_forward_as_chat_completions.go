@@ -472,6 +472,22 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 		}
 	}
 
+	result := func() *ForwardResult {
+		return &ForwardResult{
+			UpstreamResponseModel:         observer.Model(),
+			UpstreamResponseModelConflict: observer.Conflict(),
+			UpstreamResponseServiceTier:   observer.ServiceTier(),
+			RequestID:                     requestID,
+			UpstreamHeaders:               resp.Header,
+			Usage:                         usage,
+			Model:                         originalModel,
+			UpstreamModel:                 mappedModel,
+			ReasoningEffort:               reasoningEffort,
+			Stream:                        false,
+			Duration:                      time.Since(startTime),
+		}
+	}
+
 	streamStatus.readErr = scanner.Err()
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
@@ -483,19 +499,15 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 			return nil, retryErr
 		}
 		writeGatewayCCError(c, statusCode, errType, failure.message)
-		return &ForwardResult{
-			UpstreamResponseModel:         observer.Model(),
-			UpstreamResponseModelConflict: observer.Conflict(),
-			UpstreamResponseServiceTier:   observer.ServiceTier(),
-			RequestID:                     requestID, UpstreamHeaders: resp.Header, Usage: usage,
-			Model: originalModel, UpstreamModel: mappedModel, ReasoningEffort: reasoningEffort,
-			Duration: time.Since(startTime),
-		}, failure.err
+		return result(), failure.err
 	}
 
 	if finalResp == nil {
 		writeGatewayCCError(c, http.StatusBadGateway, "server_error", "Upstream stream ended without a response")
 		return nil, fmt.Errorf("upstream stream ended without response")
+	}
+	if refusedWithoutAnswer(finalResp) {
+		return result(), writeChatRefusal(c)
 	}
 
 	// Update usage from accumulated delta
@@ -528,19 +540,7 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 		c.JSON(http.StatusOK, ccResp)
 	}
 
-	return &ForwardResult{
-		UpstreamResponseModel:         observer.Model(),
-		UpstreamResponseModelConflict: observer.Conflict(),
-		UpstreamResponseServiceTier:   observer.ServiceTier(),
-		RequestID:                     requestID,
-		UpstreamHeaders:               resp.Header,
-		Usage:                         usage,
-		Model:                         originalModel,
-		UpstreamModel:                 mappedModel,
-		ReasoningEffort:               reasoningEffort,
-		Stream:                        false,
-		Duration:                      time.Since(startTime),
-	}, nil
+	return result(), nil
 }
 
 // handleCCStreamingFromAnthropic reads Anthropic SSE events, converts each
@@ -579,6 +579,7 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	var firstTokenMs *int
 	firstChunk := true
 	writerSizeBeforeStream := c.Writer.Size()
+	var reply claudeReplyGate
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_cc", requestID)
 	defer stream.stop()
@@ -616,12 +617,28 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		return false
 	}
 
+	convertEvent := func(event *apicompat.AnthropicStreamEvent) {
+		syncAnthropicResponsesUsage(anthState, usage)
+		replay.observeAnthropicEvent(event)
+		// Chain: Anthropic event → Responses events → CC chunks
+		responsesEvents := apicompat.AnthropicEventToResponsesEvents(event, anthState)
+		for _, resEvt := range responsesEvents {
+			ccChunks := apicompat.ResponsesEventToChatChunks(&resEvt, ccState)
+			for _, chunk := range ccChunks {
+				if disconnected := writeChunk(chunk); disconnected {
+					stream.markClientDisconnected()
+					return
+				}
+			}
+		}
+	}
+
 	processAnthropicEvent := func(event *apicompat.AnthropicStreamEvent) {
 		if event == nil {
 			return
 		}
 		if event.Type == "ping" {
-			if stream.clientDisconnected {
+			if stream.clientDisconnected || reply.quiet() {
 				return
 			}
 			if _, err := fmt.Fprint(c.Writer, ": ping\n\n"); err != nil {
@@ -651,22 +668,18 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 
 		// Keep the outward Responses/Chat usage on the same normalized buckets used
 		// for billing, including converter handlers that consume event usage.
-		syncAnthropicResponsesUsage(anthState, usage)
 		normalizeAnthropicEventUsageForResponses(event, usage)
 
-		replay.observeAnthropicEvent(event)
-		// Chain: Anthropic event → Responses events → CC chunks
-		responsesEvents := apicompat.AnthropicEventToResponsesEvents(event, anthState)
-		for _, resEvt := range responsesEvents {
-			ccChunks := apicompat.ResponsesEventToChatChunks(&resEvt, ccState)
-			for _, chunk := range ccChunks {
-				if disconnected := writeChunk(chunk); disconnected {
-					stream.markClientDisconnected()
-					return
-				}
-			}
+		opening, admitted := reply.admit(event)
+		if opening != nil {
+			convertEvent(opening)
 		}
-		c.Writer.Flush()
+		if admitted && !stream.clientDisconnected {
+			convertEvent(event)
+		}
+		if admitted && !stream.clientDisconnected {
+			c.Writer.Flush()
+		}
 	}
 
 	for {
@@ -730,6 +743,13 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	}
 	if stream.clientDisconnected {
 		return resultWithUsage(), nil
+	}
+
+	if reply.refused {
+		return resultWithUsage(), writeChatRefusal(c)
+	}
+	if opening := reply.release(); opening != nil {
+		convertEvent(opening)
 	}
 
 	// Finalize both state machines

@@ -292,6 +292,7 @@ export default {
         account: '限额或凭证',
         timeout: '超时',
         rejected: '请求被拒绝',
+        refused: 'Claude 拒答',
         canceled: '已取消',
         unsupported_input: '输入不支持',
         unavailable: '没有空闲账号',

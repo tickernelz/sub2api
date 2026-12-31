@@ -19,6 +19,7 @@ type comboAttemptWriter struct {
 	protocol  string
 	streaming bool
 	client    *comboClientStream
+	refused   func() bool
 
 	committed   bool
 	committedAt time.Time
@@ -134,7 +135,7 @@ func (w *comboAttemptWriter) Flush() {
 }
 
 func (w *comboAttemptWriter) bufferHasVisibleOutput() bool {
-	if !w.streaming || w.failed || w.status >= http.StatusBadRequest {
+	if !w.streaming || w.failedBeforeOutput() || w.status >= http.StatusBadRequest {
 		return false
 	}
 	for {
@@ -156,8 +157,12 @@ func (w *comboAttemptWriter) bufferHasVisibleOutput() bool {
 	}
 }
 
+func (w *comboAttemptWriter) failedBeforeOutput() bool {
+	return w.failed || w.refused != nil && w.refused()
+}
+
 func (w *comboAttemptWriter) holdsCompleteResponse() bool {
-	if w.failed || w.status >= http.StatusBadRequest || w.buffer.Len() == 0 {
+	if w.failedBeforeOutput() || w.status >= http.StatusBadRequest || w.buffer.Len() == 0 {
 		return false
 	}
 	if !strings.Contains(w.headers.Get("Content-Type"), "text/event-stream") {
