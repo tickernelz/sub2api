@@ -69,6 +69,10 @@ A model is matched by the name sent upstream, after account mapping:
 
 When several accounts serve a model, only the levels all of them accept are used. A name that matches nothing, or matches more than one model, is shown as not known and its effort is not sent. Open **Model details** on the row to match it with a listed model or to set the levels yourself. The labels show the source: automatic, matched or custom.
 
+### Settings a model refuses
+
+Newer Claude models refuse a custom temperature, `top_p`, `top_k` or a fixed thinking budget. A combo leaves those settings out for these models instead of failing. Models that cannot turn reasoning off receive `low` when the client asks for none.
+
 ## Access and billing
 
 - A combo can be open to all key groups or limited to selected ones.

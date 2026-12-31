@@ -93,6 +93,20 @@ func TestComboCountsTokensForOpenAIGroupsWithoutTheDispatchSwitch(t *testing.T) 
 	require.Positive(t, gjson.Get(response.Body.String(), "input_tokens").Int())
 }
 
+func TestComboKeepsAClaudeNameServedByAnOpenAIGroup(t *testing.T) {
+	gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusOK, "answer" })
+	gateway.serveFirstTargetFrom(comboTestUpstreamAccounts()[1], comboTestModelA)
+	gateway.accounts.accounts[0].Credentials["model_mapping"] = map[string]any{comboTestModelA: comboTestModelA}
+	gateway.repo.edit(func(combo *service.ComboModel) { combo.Targets[0].ModelID = comboTestModelA })
+	response := gateway.post("/v1/messages", fmt.Sprintf(comboTestAPIs()[0].body, false))
+
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	calls := gateway.upstream.snapshot()
+	require.Len(t, calls, 1)
+	require.Equal(t, comboTestAccount, calls[0].accountID)
+	require.Equal(t, comboTestModelA, calls[0].model)
+}
+
 func TestDirectRequestsStillFollowTheGroupDispatchSwitch(t *testing.T) {
 	gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusOK, "answer" })
 	gateway.serveFirstTargetFrom(comboTestUpstreamAccounts()[1], "deepseek-v4-flash")
