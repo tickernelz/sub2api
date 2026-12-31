@@ -1,6 +1,7 @@
 import type {
   ComboEffort,
   ComboEndpoint,
+  ComboForcedTarget,
   ComboModel,
   ComboPayload,
   ComboPreviewRequest,
@@ -28,11 +29,13 @@ export interface ComboForm {
   scopeAllGroups: boolean
   accessGroupIds: number[]
   targets: ComboTargetInput[]
+  forcedTarget: ComboTargetRef | null
 }
 
 export interface ComboPreviewOptions {
   endpoint: ComboEndpoint
   media: ComboMediaInput
+  tools: boolean
   requestedEffort: ComboEffort | ''
 }
 
@@ -51,7 +54,8 @@ export function emptyComboForm(): ComboForm {
     systemInstruction: '',
     scopeAllGroups: true,
     accessGroupIds: [],
-    targets: []
+    targets: [],
+    forcedTarget: null
   }
 }
 
@@ -67,7 +71,8 @@ export function comboFormFrom(combo: ComboModel): ComboForm {
     systemInstruction: combo.system_instruction,
     scopeAllGroups: combo.scope_all_groups,
     accessGroupIds: [...(combo.access_group_ids ?? [])],
-    targets: (combo.targets ?? []).map(comboTargetInput)
+    targets: (combo.targets ?? []).map(comboTargetInput),
+    forcedTarget: combo.forced_group_id ? { group_id: combo.forced_group_id, model_id: combo.forced_model_id } : null
   }
 }
 
@@ -84,6 +89,7 @@ export function comboPayloadFrom(form: ComboForm, revision?: number): ComboPaylo
     scope_all_groups: form.scopeAllGroups,
     access_group_ids: form.scopeAllGroups ? [] : [...form.accessGroupIds],
     targets: form.targets.map(comboTargetInput),
+    ...forcedFields(form),
     ...(revision === undefined ? {} : { revision })
   }
 }
@@ -97,11 +103,22 @@ export function comboPreviewRequestFrom(form: ComboForm, options: ComboPreviewOp
     scope_all_groups: scopeAllGroups,
     access_group_ids: scopeAllGroups ? [] : [...form.accessGroupIds],
     targets: form.targets.map(comboTargetInput),
+    ...forcedFields(form),
     endpoint: options.endpoint,
     has_image: options.media === 'image' || options.media === 'image_video',
     has_video: options.media === 'video' || options.media === 'image_video',
+    has_tools: options.tools,
     requested_effort: options.requestedEffort
   }
+}
+
+export function isComboTarget(target: ComboTargetRef, other: ComboTargetRef | null): boolean {
+  return other !== null && comboTargetKey(target) === comboTargetKey(other)
+}
+
+function forcedFields(form: ComboForm): ComboForcedTarget {
+  const forced = form.targets.find((target) => isComboTarget(target, form.forcedTarget))
+  return { forced_group_id: forced?.group_id ?? 0, forced_model_id: forced?.model_id ?? '' }
 }
 
 export function comboTargetInput({
@@ -111,9 +128,10 @@ export function comboTargetInput({
   video_mode,
   registry_model,
   effort_levels,
+  effort_override,
   excluded_account_ids
 }: ComboTargetInput): ComboTargetInput {
-  return { group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, excluded_account_ids: [...excluded_account_ids] }
+  return { group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, effort_override, excluded_account_ids: [...excluded_account_ids] }
 }
 
 export function comboTargetKey(target: ComboTargetRef): string {

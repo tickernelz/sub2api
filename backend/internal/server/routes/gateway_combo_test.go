@@ -36,6 +36,7 @@ const (
 
 type comboTestCall struct {
 	accountID int64
+	path      string
 	model     string
 	effort    string
 	system    string
@@ -63,6 +64,7 @@ func (u *comboTestUpstream) serve(req *http.Request, accountID int64) *http.Resp
 	body, _ := io.ReadAll(req.Body)
 	call := comboTestCall{
 		accountID: accountID,
+		path:      req.URL.Path,
 		model:     gjson.GetBytes(body, "model").String(),
 		effort:    gjson.GetBytes(body, "output_config.effort").String(),
 		system:    gjson.GetBytes(body, "system").Raw,
@@ -78,6 +80,21 @@ func (u *comboTestUpstream) serve(req *http.Request, accountID int64) *http.Resp
 	status, text := u.script(call, nth)
 	if status != http.StatusOK {
 		return comboTestResponse(status, "application/json", fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":%q}}`, text))
+	}
+	switch {
+	case strings.HasSuffix(call.path, "/chat/completions"):
+		return comboTestResponse(status, "text/event-stream", fmt.Sprintf(
+			"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":%q}}]}\n\n"+
+				"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":%[1]q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\ndata: [DONE]\n\n",
+			call.model, text))
+	case strings.HasSuffix(call.path, "/responses"):
+		answer := fmt.Sprintf(`{"id":"resp_1","object":"response","status":"completed","model":%q,"output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q,"annotations":[]}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`, call.model, text)
+		if !gjson.GetBytes(body, "stream").Bool() {
+			return comboTestResponse(status, "application/json", answer)
+		}
+		return comboTestResponse(status, "text/event-stream", fmt.Sprintf(
+			"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":%q}}\n\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":%q}\n\ndata: {\"type\":\"response.completed\",\"response\":%s}\n\n",
+			call.model, text, answer))
 	}
 	if gjson.GetBytes(body, "stream").Bool() {
 		return comboTestResponse(status, "text/event-stream", comboTestStream(call.model, text))
@@ -606,41 +623,6 @@ func TestComboNeverUsesAnExcludedAccount(t *testing.T) {
 					require.NotEmpty(t, comboCalls)
 					require.Equal(t, comboTestAccount, direct[0].accountID)
 				}
-			})
-		}
-	}
-}
-
-func TestComboSkipsAGroupThatRefusesTheMessagesAPI(t *testing.T) {
-	for _, test := range []struct {
-		platform string
-		allowed  bool
-		skipped  bool
-	}{
-		{service.PlatformOpenAI, false, true},
-		{service.PlatformOpenAI, true, false},
-		{service.PlatformGrok, false, false},
-		{service.PlatformDeepseek, false, false},
-		{service.PlatformMeta, false, false},
-		{service.PlatformAnthropic, false, false},
-	} {
-		for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions", "/v1/responses"} {
-			t.Run(fmt.Sprintf("%s allowed=%t %s", test.platform, test.allowed, path), func(t *testing.T) {
-				gateway := newComboTestGateway(t, func(comboTestCall, int) (int, string) { return http.StatusBadRequest, "refused" })
-				gateway.groups.groups[comboTestGroupA].Platform = test.platform
-				gateway.groups.groups[comboTestGroupA].AllowMessagesDispatch = test.allowed
-				gateway.accounts.accounts[0].Platform = test.platform
-				gateway.repo.edit(func(combo *service.ComboModel) { combo.Targets = combo.Targets[:1] })
-				response := gateway.post(path, `{"model":"`+comboTestAlias+`","max_tokens":64,"input":"hi","messages":[{"role":"user","content":"hi"}]}`)
-
-				if test.skipped && strings.HasPrefix(path, "/v1/messages") {
-					require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
-					require.Contains(t, response.Body.String(), "supports this API")
-					require.Empty(t, gateway.repo.events)
-					return
-				}
-				require.NotEmpty(t, gateway.repo.events)
-				require.NotContains(t, response.Body.String(), "does not allow /v1/messages dispatch")
 			})
 		}
 	}

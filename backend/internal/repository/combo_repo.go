@@ -21,7 +21,7 @@ func NewComboRepository(db *sql.DB) service.ComboRepository {
 const comboModelColumns = `
 	id, combo_key, display_name, description, status, revision,
 	default_effort, allow_vision, allow_video_read, system_instruction,
-	scope_all_groups, created_by, created_at, updated_at`
+	scope_all_groups, forced_group_id, forced_model_id, created_by, created_at, updated_at`
 
 func scanComboModel(scanner interface{ Scan(...any) error }) (*service.ComboModel, error) {
 	var (
@@ -40,6 +40,8 @@ func scanComboModel(scanner interface{ Scan(...any) error }) (*service.ComboMode
 		&combo.AllowVideoRead,
 		&combo.SystemInstruction,
 		&combo.ScopeAllGroups,
+		&combo.ForcedGroupID,
+		&combo.ForcedModelID,
 		&createdBy,
 		&combo.CreatedAt,
 		&combo.UpdatedAt,
@@ -85,6 +87,8 @@ WHERE deleted_at IS NULL`
 			AllowVision:    combo.AllowVision,
 			AllowVideoRead: combo.AllowVideoRead,
 			ScopeAllGroups: combo.ScopeAllGroups,
+			ForcedGroupID:  combo.ForcedGroupID,
+			ForcedModelID:  combo.ForcedModelID,
 			UpdatedAt:      combo.UpdatedAt,
 		}
 		summaries = append(summaries, summary)
@@ -155,14 +159,14 @@ WHERE combo_key = $1 AND deleted_at IS NULL`, comboKey))
 	}
 
 	targetRows, err := tx.QueryContext(ctx, `
-SELECT id, combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, excluded_account_ids, created_at, updated_at
+SELECT id, combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, effort_override, excluded_account_ids, created_at, updated_at
 FROM combo_model_targets WHERE combo_id = $1 ORDER BY position`, combo.ID)
 	if err != nil {
 		return nil, err
 	}
 	for targetRows.Next() {
 		var target service.ComboTarget
-		if err := targetRows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.VisionMode, &target.VideoMode, &target.RegistryModel, pq.Array(&target.EffortLevels), pq.Array(&target.ExcludedAccountIDs), &target.CreatedAt, &target.UpdatedAt); err != nil {
+		if err := targetRows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.VisionMode, &target.VideoMode, &target.RegistryModel, pq.Array(&target.EffortLevels), &target.EffortOverride, pq.Array(&target.ExcludedAccountIDs), &target.CreatedAt, &target.UpdatedAt); err != nil {
 			_ = targetRows.Close()
 			return nil, err
 		}
@@ -218,7 +222,7 @@ func (r *comboRepository) hydrate(ctx context.Context, combo *service.ComboModel
 
 func (r *comboRepository) targetsByComboID(ctx context.Context, comboID *int64) (map[int64][]service.ComboTarget, error) {
 	query := `
-SELECT id, combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, excluded_account_ids, created_at, updated_at
+SELECT id, combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, effort_override, excluded_account_ids, created_at, updated_at
 FROM combo_model_targets`
 	var (
 		rows *sql.Rows
@@ -237,7 +241,7 @@ FROM combo_model_targets`
 	out := make(map[int64][]service.ComboTarget)
 	for rows.Next() {
 		var target service.ComboTarget
-		if err := rows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.VisionMode, &target.VideoMode, &target.RegistryModel, pq.Array(&target.EffortLevels), pq.Array(&target.ExcludedAccountIDs), &target.CreatedAt, &target.UpdatedAt); err != nil {
+		if err := rows.Scan(&target.ID, &target.ComboID, &target.Position, &target.GroupID, &target.ModelID, &target.VisionMode, &target.VideoMode, &target.RegistryModel, pq.Array(&target.EffortLevels), &target.EffortOverride, pq.Array(&target.ExcludedAccountIDs), &target.CreatedAt, &target.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out[target.ComboID] = append(out[target.ComboID], target)
@@ -274,24 +278,19 @@ func (r *comboRepository) Create(ctx context.Context, combo *service.ComboModel)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	created := &service.ComboModel{}
 	var createdBy sql.NullInt64
 	if combo.CreatedBy != nil {
 		createdBy = sql.NullInt64{Int64: *combo.CreatedBy, Valid: true}
 	}
-	err = tx.QueryRowContext(ctx, `
+	created, err := scanComboModel(tx.QueryRowContext(ctx, `
 INSERT INTO combo_models (
 	combo_key, display_name, description, status, default_effort,
-	allow_vision, allow_video_read, system_instruction, scope_all_groups, created_by
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	allow_vision, allow_video_read, system_instruction, scope_all_groups, forced_group_id, forced_model_id, created_by
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 RETURNING`+comboModelColumns,
 		combo.ComboKey, combo.DisplayName, combo.Description, combo.Status, combo.DefaultEffort,
-		combo.AllowVision, combo.AllowVideoRead, combo.SystemInstruction, combo.ScopeAllGroups, createdBy,
-	).Scan(
-		&created.ID, &created.ComboKey, &created.DisplayName, &created.Description, &created.Status, &created.Revision,
-		&created.DefaultEffort, &created.AllowVision, &created.AllowVideoRead, &created.SystemInstruction,
-		&created.ScopeAllGroups, &created.CreatedBy, &created.CreatedAt, &created.UpdatedAt,
-	)
+		combo.AllowVision, combo.AllowVideoRead, combo.SystemInstruction, combo.ScopeAllGroups, combo.ForcedGroupID, combo.ForcedModelID, createdBy,
+	))
 	if err != nil {
 		return nil, translatePersistenceError(err, nil, service.ErrComboExists)
 	}
@@ -311,8 +310,8 @@ func insertComboChildren(ctx context.Context, tx *sql.Tx, comboID int64, combo *
 			position = i + 1
 		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO combo_model_targets (combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, excluded_account_ids)
-VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,''),'auto'),COALESCE(NULLIF($6,''),'auto'),$7,$8,COALESCE($9::bigint[],'{}'))`, comboID, position, target.GroupID, target.ModelID, target.VisionMode, target.VideoMode, target.RegistryModel, pq.Array(target.EffortLevels), pq.Array(target.ExcludedAccountIDs)); err != nil {
+INSERT INTO combo_model_targets (combo_id, position, group_id, model_id, vision_mode, video_mode, registry_model, effort_levels, effort_override, excluded_account_ids)
+VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,''),'auto'),COALESCE(NULLIF($6,''),'auto'),$7,$8,$9,COALESCE($10::bigint[],'{}'))`, comboID, position, target.GroupID, target.ModelID, target.VisionMode, target.VideoMode, target.RegistryModel, pq.Array(target.EffortLevels), target.EffortOverride, pq.Array(target.ExcludedAccountIDs)); err != nil {
 			return translatePersistenceError(err, nil, service.ErrComboInvalid)
 		}
 	}
@@ -347,11 +346,14 @@ UPDATE combo_models SET
 	allow_video_read = $8,
 	system_instruction = $9,
 	scope_all_groups = $10,
+	forced_group_id = $11,
+	forced_model_id = $12,
 	revision = revision + 1,
 	updated_at = NOW()
-WHERE id = $1 AND deleted_at IS NULL AND revision = $11`,
+WHERE id = $1 AND deleted_at IS NULL AND revision = $13`,
 		combo.ID, combo.ComboKey, combo.DisplayName, combo.Description, combo.Status, combo.DefaultEffort,
-		combo.AllowVision, combo.AllowVideoRead, combo.SystemInstruction, combo.ScopeAllGroups, expectedRevision,
+		combo.AllowVision, combo.AllowVideoRead, combo.SystemInstruction, combo.ScopeAllGroups,
+		combo.ForcedGroupID, combo.ForcedModelID, expectedRevision,
 	)
 	if err != nil {
 		return nil, translatePersistenceError(err, nil, service.ErrComboExists)
@@ -404,9 +406,17 @@ WHERE id = $1 AND deleted_at IS NULL`, id)
 }
 
 func (r *comboRepository) UpdateStatus(ctx context.Context, id int64, status string, expectedRevision int64) (*service.ComboModel, error) {
+	return r.updateRevision(ctx, id, expectedRevision, `status = $3`, status)
+}
+
+func (r *comboRepository) UpdateForcedTarget(ctx context.Context, id int64, forced service.ComboTargetKey, expectedRevision int64) (*service.ComboModel, error) {
+	return r.updateRevision(ctx, id, expectedRevision, `forced_group_id = $3, forced_model_id = $4`, forced.GroupID, forced.ModelID)
+}
+
+func (r *comboRepository) updateRevision(ctx context.Context, id, expectedRevision int64, assignments string, values ...any) (*service.ComboModel, error) {
 	result, err := r.db.ExecContext(ctx, `
-UPDATE combo_models SET status = $2, revision = revision + 1, updated_at = NOW()
-WHERE id = $1 AND deleted_at IS NULL AND revision = $3`, id, status, expectedRevision)
+UPDATE combo_models SET `+assignments+`, revision = revision + 1, updated_at = NOW()
+WHERE id = $1 AND deleted_at IS NULL AND revision = $2`, append([]any{id, expectedRevision}, values...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -414,18 +424,11 @@ WHERE id = $1 AND deleted_at IS NULL AND revision = $3`, id, status, expectedRev
 	if err != nil {
 		return nil, err
 	}
-	if affected == 0 {
-		var current int64
-		err := r.db.QueryRowContext(ctx, `SELECT revision FROM combo_models WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&current)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, service.ErrComboNotFound
-		}
-		if err != nil {
-			return nil, err
-		}
+	combo, err := r.Get(ctx, id)
+	if err == nil && affected == 0 {
 		return nil, service.ErrComboConflict
 	}
-	return r.Get(ctx, id)
+	return combo, err
 }
 
 func (r *comboRepository) InsertAttemptEvent(ctx context.Context, event *service.ComboAttemptEvent) error {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ type ComboRepository interface {
 	Update(ctx context.Context, combo *ComboModel, expectedRevision int64) (*ComboModel, error)
 	SoftDelete(ctx context.Context, id int64) error
 	UpdateStatus(ctx context.Context, id int64, status string, expectedRevision int64) (*ComboModel, error)
+	UpdateForcedTarget(ctx context.Context, id int64, forced ComboTargetKey, expectedRevision int64) (*ComboModel, error)
 	InsertAttemptEvent(ctx context.Context, event *ComboAttemptEvent) error
 	AggregateAttempts(ctx context.Context, query ComboDiagnosticsQuery) (*ComboDiagnostics, error)
 	DeleteAttemptEventsBefore(ctx context.Context, before time.Time) error
@@ -184,6 +186,55 @@ func (s *ComboService) SetStatus(ctx context.Context, id int64, status string, e
 		}
 	}
 	return s.repo.UpdateStatus(ctx, id, normalized, expectedRevision)
+}
+
+// ForceTarget makes new requests try one target first; an empty target returns to the priority order.
+func (s *ComboService) ForceTarget(ctx context.Context, id int64, forced ComboTargetKey, expectedRevision int64) (*ComboModel, error) {
+	combo, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if forced.GroupID != 0 || forced.ModelID != "" {
+		target, ok := combo.TargetByGroupModel(forced.GroupID, forced.ModelID)
+		if !ok {
+			return nil, ErrComboInvalid.WithMetadata(map[string]string{"reason": "the forced model is not in this combo"})
+		}
+		forced = ComboTargetKey{GroupID: target.GroupID, ModelID: target.ModelID}
+	}
+	return s.repo.UpdateForcedTarget(ctx, id, forced, expectedRevision)
+}
+
+// Duplicate saves a draft copy of a combo under the first free key.
+func (s *ComboService) Duplicate(ctx context.Context, id int64) (*ComboModel, error) {
+	source, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	baseKey := comboCopySuffix.ReplaceAllString(source.ComboKey, "")
+	baseName := comboCopySuffix.ReplaceAllString(source.DisplayName, "")
+	for number := 1; number <= comboCopiesLimit; number++ {
+		suffix := "copy"
+		if number > 1 {
+			suffix += " " + strconv.Itoa(number)
+		}
+		duplicate := *source
+		duplicate.ID, duplicate.Status = 0, ComboStatusDraft
+		duplicate.ComboKey = comboCopyText(baseKey, "-"+strings.ReplaceAll(suffix, " ", "-"))
+		if baseName != "" {
+			duplicate.DisplayName = comboCopyText(baseName, " "+suffix)
+		}
+		created, err := s.Create(ctx, &duplicate)
+		if errors.Is(err, ErrComboExists) || errors.Is(err, ErrComboAliasBusy) {
+			continue
+		}
+		return created, err
+	}
+	return nil, ErrComboExists
+}
+
+func comboCopyText(base, suffix string) string {
+	runes := []rune(base)
+	return string(runes[:min(len(runes), comboKeyMaxLen-len(suffix))]) + suffix
 }
 
 func (s *ComboService) Delete(ctx context.Context, id int64) error {

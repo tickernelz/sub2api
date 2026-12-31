@@ -10,18 +10,18 @@ import (
 )
 
 const (
-	ComboSkipReasonComboInactive     = "combo_inactive"
-	ComboSkipReasonGroupNotAllowed   = "group_not_allowed"
-	ComboSkipReasonModelNotAllowed   = "model_not_allowed"
-	ComboSkipReasonEndpoint          = "endpoint_not_supported"
-	ComboSkipReasonMessagesDispatch  = "messages_dispatch_disabled"
-	ComboSkipReasonNoReadyAccounts   = "no_ready_accounts"
-	ComboSkipReasonVisionUnsupported = "vision_unsupported"
-	ComboSkipReasonVideoUnsupported  = "video_unsupported"
-	ComboSkipReasonVideoEndpoint     = "video_endpoint_unsupported"
-	ComboSkipReasonReasoningRequired = "reasoning_level_required"
-	ComboSkipReasonResting           = "resting"
-	ComboSkipReasonComboMediaDenied  = "combo_media_denied"
+	ComboSkipReasonComboInactive      = "combo_inactive"
+	ComboSkipReasonGroupNotAllowed    = "group_not_allowed"
+	ComboSkipReasonModelNotAllowed    = "model_not_allowed"
+	ComboSkipReasonEndpoint           = "endpoint_not_supported"
+	ComboSkipReasonToolsNeedResponses = "tools_need_responses"
+	ComboSkipReasonNoReadyAccounts    = "no_ready_accounts"
+	ComboSkipReasonVisionUnsupported  = "vision_unsupported"
+	ComboSkipReasonVideoUnsupported   = "video_unsupported"
+	ComboSkipReasonVideoEndpoint      = "video_endpoint_unsupported"
+	ComboSkipReasonReasoningRequired  = "reasoning_level_required"
+	ComboSkipReasonResting            = "resting"
+	ComboSkipReasonComboMediaDenied   = "combo_media_denied"
 )
 
 const (
@@ -35,6 +35,7 @@ type ComboRequest struct {
 	AccessGroupID   int64
 	HasImage        bool
 	HasVideo        bool
+	HasTools        bool
 	RequestedEffort string
 	AllowedGroups   map[int64]bool
 }
@@ -72,6 +73,8 @@ type ComboTargetCandidate struct {
 	EffortKnown            bool
 	RegistryModels         []string
 	UnmatchedModels        []string
+	UpstreamModels         []string
+	ToolLimits             map[string]map[int64]ComboToolLimit
 	ReasoningRequired      bool
 	RestingUntil           time.Time
 }
@@ -104,6 +107,7 @@ func (c ComboTargetCandidate) restingAt(now time.Time) bool {
 type ComboEffortDecision struct {
 	Target    string
 	Effective string
+	Forced    bool
 	Omitted   bool
 	Skip      bool
 	Reason    string
@@ -147,12 +151,15 @@ func ResolveComboEffort(target string, supported []string, reasoningRequired boo
 }
 
 type ComboPlanEntry struct {
-	Target       ComboTarget
-	Group        *Group
-	AccountIDs   []int64
-	Effort       ComboEffortDecision
-	Resting      bool
-	RestingUntil time.Time
+	Target            ComboTarget
+	Group             *Group
+	AccountIDs        []int64
+	AvoidedAccountIDs []int64
+	UpstreamModels    []string
+	Effort            ComboEffortDecision
+	Forced            bool
+	Resting           bool
+	RestingUntil      time.Time
 }
 
 type ComboPlanSkip struct {
@@ -224,7 +231,8 @@ func ResolveComboPlan(
 		targetEffort = combo.DefaultEffort
 	}
 
-	var restingEntries []ComboPlanEntry
+	forced, hasForced := combo.ForcedTarget()
+	var lastResort, restingEntries []ComboPlanEntry
 	for _, target := range combo.Targets {
 		candidate, ok := candidates[ComboTargetKey{GroupID: target.GroupID, ModelID: strings.ToLower(strings.TrimSpace(target.ModelID))}]
 		if !ok {
@@ -240,11 +248,7 @@ func ResolveComboPlan(
 			continue
 		}
 		if !candidate.supportsEndpoint(req.Endpoint) {
-			reason := ComboSkipReasonEndpoint
-			if comboMessagesDispatchDisabled(candidate.Group, req.Endpoint) {
-				reason = ComboSkipReasonMessagesDispatch
-			}
-			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: reason})
+			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonEndpoint})
 			continue
 		}
 		if req.HasVideo && !slices.Contains(candidate.VideoEndpoints, req.Endpoint) {
@@ -264,11 +268,28 @@ func ResolveComboPlan(
 			continue
 		}
 		effort := ResolveComboEffort(targetEffort, candidate.effortLevelsFor(req.Endpoint), candidate.ReasoningRequired)
+		if override := NormalizeComboEffort(target.EffortOverride); override != "" {
+			effort = ComboEffortDecision{Target: effort.Target, Effective: override, Forced: true}
+		}
 		if effort.Skip {
 			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonReasoningRequired})
 			continue
 		}
-		entry := ComboPlanEntry{Target: target, Group: candidate.Group, AccountIDs: candidate.ReadyAccountIDs, Effort: effort}
+		entry := ComboPlanEntry{
+			Target: target, Group: candidate.Group, AccountIDs: candidate.ReadyAccountIDs, UpstreamModels: candidate.UpstreamModels,
+			Effort: effort, Forced: hasForced && ComboKeyForTarget(forced) == ComboKeyForTarget(target),
+		}
+		losesReasoning := false
+		if limits := candidate.ToolLimits[req.Endpoint]; req.HasTools && len(limits) > 0 {
+			entry.AccountIDs, entry.AvoidedAccountIDs, losesReasoning = splitComboToolAccounts(candidate.ReadyAccountIDs, limits)
+			if len(entry.AccountIDs) == 0 {
+				plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonToolsNeedResponses})
+				continue
+			}
+		}
+		if losesReasoning {
+			entry.Effort = ComboEffortDecision{Target: effort.Target, Effective: ComboEffortNone}
+		}
 		if candidate.restingAt(now) {
 			entry.Resting = true
 			entry.RestingUntil = candidate.RestingUntil
@@ -276,8 +297,17 @@ func ResolveComboPlan(
 			plan.Skipped = append(plan.Skipped, ComboPlanSkip{Target: target, Reason: ComboSkipReasonResting})
 			continue
 		}
+		if losesReasoning && effort.Forced {
+			lastResort = append(lastResort, entry)
+			continue
+		}
+		if entry.Forced {
+			plan.Entries = slices.Insert(plan.Entries, 0, entry)
+			continue
+		}
 		plan.Entries = append(plan.Entries, entry)
 	}
+	plan.Entries = append(plan.Entries, lastResort...)
 	if len(plan.Entries) == 0 && len(restingEntries) > 0 {
 		plan.Entries = append(plan.Entries, restingEntries...)
 		kept := plan.Skipped[:0]

@@ -1,0 +1,6 @@
+ALTER TABLE combo_models
+    ADD COLUMN IF NOT EXISTS forced_group_id BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS forced_model_id VARCHAR(200) NOT NULL DEFAULT '';
+
+ALTER TABLE combo_model_targets
+    ADD COLUMN IF NOT EXISTS effort_override VARCHAR(20) NOT NULL DEFAULT '';

@@ -115,6 +115,11 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		chatReq.Temperature = nil
 		chatReq.TopP = nil
 	}
+	// Forward strips the none effort for third-party hosts, but gpt-6-sol and gpt-6-luna only take tools over Chat Completions with it.
+	if requested := diagnosticRequestedReasoningEffortFromContext(ctx); chatReq.ReasoningEffort == "" && len(chatReq.Tools) > 0 &&
+		requested != nil && *requested == ComboEffortNone && openai.IsGPT6SolOrLunaModelSpelling(upstreamModel) {
+		chatReq.ReasoningEffort = ComboEffortNone
+	}
 	chatReq.Stream = true
 	chatReq.StreamOptions = &apicompat.ChatStreamOptions{IncludeUsage: true}
 

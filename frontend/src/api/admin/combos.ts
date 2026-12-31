@@ -17,7 +17,13 @@ export interface ComboTargetInput extends ComboTargetRef {
   video_mode: ComboCapabilityMode
   registry_model: string
   effort_levels: ComboEffort[] | null
+  effort_override: ComboEffort | ''
   excluded_account_ids: number[]
+}
+
+export interface ComboForcedTarget {
+  forced_group_id: number
+  forced_model_id: string
 }
 
 export interface ComboTarget extends ComboTargetInput {
@@ -26,7 +32,7 @@ export interface ComboTarget extends ComboTargetInput {
   position: number
 }
 
-export interface ComboSummary {
+export interface ComboSummary extends ComboForcedTarget {
   id: number
   combo_key: string
   display_name: string
@@ -41,7 +47,7 @@ export interface ComboSummary {
   updated_at: string
 }
 
-export interface ComboModel {
+export interface ComboModel extends ComboForcedTarget {
   id: number
   combo_key: string
   display_name: string
@@ -58,7 +64,7 @@ export interface ComboModel {
   updated_at: string
 }
 
-export interface ComboPayload {
+export interface ComboPayload extends ComboForcedTarget {
   combo_key: string
   display_name: string
   description: string
@@ -73,7 +79,7 @@ export interface ComboPayload {
   revision?: number
 }
 
-export interface ComboPreviewRequest {
+export interface ComboPreviewRequest extends ComboForcedTarget {
   default_effort: ComboEffort | ''
   allow_vision: boolean
   allow_video_read: boolean
@@ -84,6 +90,7 @@ export interface ComboPreviewRequest {
   access_group_id?: number
   has_image: boolean
   has_video: boolean
+  has_tools: boolean
   requested_effort: ComboEffort | ''
 }
 
@@ -108,6 +115,8 @@ export interface ComboPreviewRow extends ComboTargetRef {
   target_effort: string
   effective_effort: string
   effort_omitted: boolean
+  effort_forced: boolean
+  forced: boolean
   resting_until?: string
 }
 
@@ -218,6 +227,20 @@ export async function setStatus(id: number, status: ComboStatus, revision: numbe
   return data
 }
 
+export async function forceTarget(id: number, target: ComboTargetRef | null, revision: number): Promise<ComboModel> {
+  const { data } = await apiClient.patch<ComboModel>(`/admin/combos/${id}/force`, {
+    group_id: target?.group_id ?? 0,
+    model_id: target?.model_id ?? '',
+    revision
+  })
+  return data
+}
+
+export async function duplicate(id: number): Promise<ComboModel> {
+  const { data } = await apiClient.post<ComboModel>(`/admin/combos/${id}/duplicate`)
+  return data
+}
+
 export async function remove(id: number): Promise<void> {
   await apiClient.delete(`/admin/combos/${id}`)
 }
@@ -240,4 +263,4 @@ export async function diagnostics(
   return data
 }
 
-export default { list, get, create, update, setStatus, remove, preview, diagnostics, groupModels, searchRegistry }
+export default { list, get, create, update, setStatus, forceTarget, duplicate, remove, preview, diagnostics, groupModels, searchRegistry }

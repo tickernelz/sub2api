@@ -38,6 +38,16 @@
         />
       </div>
     </div>
+    <label class="mt-3 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+      <input
+        type="checkbox"
+        class="rounded border-gray-300 text-primary-600"
+        :checked="options.tools"
+        data-test="combo-preview-tools"
+        @change="update({ tools: ($event.target as HTMLInputElement).checked })"
+      />
+      {{ t('admin.combos.preview.tools') }}
+    </label>
 
     <div class="mt-4" aria-live="polite">
       <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
@@ -71,7 +81,10 @@
             <div class="min-w-0">
               <p class="break-all font-medium">{{ row.model_id }}</p>
               <p>{{ groupName(row.group_id) }}</p>
+              <p v-if="row.forced" class="text-primary-700 dark:text-primary-300">{{ t('admin.combos.force.badge') }}</p>
               <p v-if="row.state === 'skipped'">{{ t('admin.combos.preview.skipped', { reason: reasonLabel(row.skip_reason) }) }}</p>
+              <p v-else-if="row.effective_effort === 'none'">{{ t('admin.combos.preview.effortDropped') }}</p>
+              <p v-else-if="row.effort_forced">{{ t('admin.combos.preview.effortFixed', { effective: row.effective_effort }) }}</p>
               <p v-else-if="row.effort_omitted">{{ t(`admin.combos.preview.${row.effort_known ? 'effortOmitted' : 'effortUnknown'}`, { target: row.target_effort }) }}</p>
               <p v-else-if="row.target_effort && row.target_effort !== row.effective_effort">
                 {{ t('admin.combos.preview.effortAdapted', { target: row.target_effort, effective: row.effective_effort }) }}

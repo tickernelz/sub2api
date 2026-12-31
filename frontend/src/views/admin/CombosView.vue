@@ -41,7 +41,14 @@
             </span>
           </template>
           <template #cell-first_target="{ row }">
-            <div v-if="row.first_target" class="text-sm">
+            <div v-if="row.forced_group_id" class="text-sm" :data-test="`combo-forced-${row.id}`">
+              <p class="break-all text-gray-900 dark:text-gray-100">{{ row.forced_model_id }}</p>
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                {{ groupName(row.forced_group_id) }} ·
+                <span class="font-medium text-primary-700 dark:text-primary-300">{{ t('admin.combos.force.badge') }}</span>
+              </p>
+            </div>
+            <div v-else-if="row.first_target" class="text-sm">
               <p class="break-all text-gray-900 dark:text-gray-100">{{ row.first_target.model_id }}</p>
               <p class="text-xs text-gray-500 dark:text-gray-400">
                 {{ groupName(row.first_target.group_id) }}
@@ -71,8 +78,30 @@
               <button type="button" class="combo-action" :aria-label="t('admin.combos.diagnostics.open', { key: row.combo_key })" @click="diagnosticsCombo = row">
                 <Icon name="chart" size="sm" />
               </button>
+              <button
+                type="button"
+                class="combo-action"
+                :class="row.forced_group_id ? 'text-primary-700 dark:text-primary-300' : ''"
+                :aria-label="t('admin.combos.force.open', { key: row.combo_key })"
+                :title="t('admin.combos.force.title')"
+                :data-test="`combo-force-open-${row.id}`"
+                @click="forcing = row"
+              >
+                <Icon name="bolt" size="sm" />
+              </button>
               <button type="button" class="combo-action" :aria-label="t('admin.combos.edit', { key: row.combo_key })" @click="openEditor(row.id)">
                 <Icon name="edit" size="sm" />
+              </button>
+              <button
+                type="button"
+                class="combo-action"
+                :aria-label="t('admin.combos.duplicate', { key: row.combo_key })"
+                :title="t('admin.combos.duplicateTitle')"
+                :disabled="busyId === row.id"
+                :data-test="`combo-duplicate-${row.id}`"
+                @click="duplicateAndEdit(row)"
+              >
+                <Icon name="copy" size="sm" />
               </button>
               <button
                 type="button"
@@ -101,6 +130,7 @@
     <ComboEditorDialog :show="editorOpen" :combo-id="editingId" :groups="groups" @close="editorOpen = false" @saved="onSaved" />
     <ComboDiagnosticsDialog :combo="diagnosticsCombo" :groups="groups" @close="diagnosticsCombo = null" @edit="editFromDiagnostics" />
     <ComboUsageDialog :combo="usageCombo" @close="usageCombo = null" />
+    <ComboForceDialog :combo="forcing" :groups="groups" @close="forcing = null" @saved="onForced" />
     <ConfirmDialog
       :show="deleting !== null"
       :title="t('admin.combos.deleteTitle')"
@@ -120,6 +150,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import ComboDiagnosticsDialog from '@/components/admin/combo/ComboDiagnosticsDialog.vue'
 import ComboEditorDialog from '@/components/admin/combo/ComboEditorDialog.vue'
+import ComboForceDialog from '@/components/admin/combo/ComboForceDialog.vue'
 import ComboUsageDialog from '@/components/admin/combo/ComboUsageDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DataTable from '@/components/common/DataTable.vue'
@@ -150,6 +181,7 @@ const editorOpen = ref(false)
 const editingId = ref<number | null>(null)
 const diagnosticsCombo = ref<ComboSummary | null>(null)
 const usageCombo = ref<ComboSummary | null>(null)
+const forcing = ref<ComboSummary | null>(null)
 const deleting = ref<ComboSummary | null>(null)
 const busyId = ref<number | null>(null)
 
@@ -216,6 +248,31 @@ function onSaved(combo: ComboModel) {
   editorOpen.value = false
   appStore.showSuccess(t('admin.combos.saved', { key: combo.combo_key }))
   void load()
+}
+
+function onForced(combo: ComboModel) {
+  forcing.value = null
+  appStore.showSuccess(
+    combo.forced_group_id
+      ? t('admin.combos.force.applied', { key: combo.combo_key, model: combo.forced_model_id })
+      : t('admin.combos.force.released', { key: combo.combo_key })
+  )
+  void load()
+}
+
+async function duplicateAndEdit(combo: ComboSummary) {
+  if (busyId.value !== null) return
+  busyId.value = combo.id
+  try {
+    const copy = await combosAPI.duplicate(combo.id)
+    appStore.showSuccess(t('admin.combos.duplicated', { key: copy.combo_key }))
+    openEditor(copy.id)
+  } catch (error) {
+    appStore.showError(errorText(error, t('admin.combos.duplicateFailed')))
+  } finally {
+    busyId.value = null
+    await load()
+  }
 }
 
 async function toggleStatus(combo: ComboSummary, active: boolean) {

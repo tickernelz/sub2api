@@ -26,6 +26,7 @@ type ComboTargetRequest struct {
 	VideoMode          string   `json:"video_mode"`
 	RegistryModel      string   `json:"registry_model"`
 	EffortLevels       []string `json:"effort_levels"`
+	EffortOverride     string   `json:"effort_override"`
 	ExcludedAccountIDs []int64  `json:"excluded_account_ids"`
 }
 
@@ -39,6 +40,8 @@ type ComboModelRequest struct {
 	AllowVideoRead    *bool                `json:"allow_video_read"`
 	SystemInstruction string               `json:"system_instruction"`
 	ScopeAllGroups    bool                 `json:"scope_all_groups"`
+	ForcedGroupID     int64                `json:"forced_group_id"`
+	ForcedModelID     string               `json:"forced_model_id"`
 	AccessGroupIDs    []int64              `json:"access_group_ids"`
 	Targets           []ComboTargetRequest `json:"targets" binding:"required"`
 	Revision          *int64               `json:"revision"`
@@ -49,6 +52,12 @@ type ComboStatusRequest struct {
 	Revision *int64 `json:"revision"`
 }
 
+type ComboForceRequest struct {
+	GroupID  int64  `json:"group_id"`
+	ModelID  string `json:"model_id"`
+	Revision int64  `json:"revision" binding:"required"`
+}
+
 type ComboPreviewRequest struct {
 	ComboKey        string               `json:"combo_key"`
 	Status          string               `json:"status" binding:"omitempty,oneof=draft active disabled"`
@@ -56,12 +65,15 @@ type ComboPreviewRequest struct {
 	AllowVision     *bool                `json:"allow_vision"`
 	AllowVideoRead  *bool                `json:"allow_video_read"`
 	ScopeAllGroups  bool                 `json:"scope_all_groups"`
+	ForcedGroupID   int64                `json:"forced_group_id"`
+	ForcedModelID   string               `json:"forced_model_id"`
 	AccessGroupIDs  []int64              `json:"access_group_ids"`
 	Targets         []ComboTargetRequest `json:"targets" binding:"required"`
 	Endpoint        string               `json:"endpoint" binding:"omitempty,oneof=messages count_tokens responses chat_completions"`
 	AccessGroupID   int64                `json:"access_group_id"`
 	HasImage        bool                 `json:"has_image"`
 	HasVideo        bool                 `json:"has_video"`
+	HasTools        bool                 `json:"has_tools"`
 	RequestedEffort string               `json:"requested_effort"`
 }
 
@@ -77,6 +89,8 @@ func (r ComboModelRequest) toService(comboID int64) *service.ComboModel {
 		AllowVideoRead:    false,
 		SystemInstruction: r.SystemInstruction,
 		ScopeAllGroups:    r.ScopeAllGroups,
+		ForcedGroupID:     r.ForcedGroupID,
+		ForcedModelID:     r.ForcedModelID,
 		AccessGroupIDs:    append([]int64(nil), r.AccessGroupIDs...),
 	}
 	if r.AllowVision != nil {
@@ -94,6 +108,7 @@ func (r ComboModelRequest) toService(comboID int64) *service.ComboModel {
 			VideoMode:          target.VideoMode,
 			RegistryModel:      target.RegistryModel,
 			EffortLevels:       target.EffortLevels,
+			EffortOverride:     target.EffortOverride,
 			ExcludedAccountIDs: target.ExcludedAccountIDs,
 		})
 	}
@@ -199,6 +214,38 @@ func (h *ComboHandler) UpdateStatus(c *gin.Context) {
 	response.Success(c, combo)
 }
 
+func (h *ComboHandler) ForceTarget(c *gin.Context) {
+	id, ok := parseComboID(c)
+	if !ok {
+		return
+	}
+	var req ComboForceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request body: "+err.Error())
+		return
+	}
+	forced := service.ComboTargetKey{GroupID: req.GroupID, ModelID: strings.TrimSpace(req.ModelID)}
+	combo, err := h.comboService.ForceTarget(c.Request.Context(), id, forced, req.Revision)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, combo)
+}
+
+func (h *ComboHandler) Duplicate(c *gin.Context) {
+	id, ok := parseComboID(c)
+	if !ok {
+		return
+	}
+	combo, err := h.comboService.Duplicate(c.Request.Context(), id)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Created(c, combo)
+}
+
 func (h *ComboHandler) Delete(c *gin.Context) {
 	id, ok := parseComboID(c)
 	if !ok {
@@ -224,6 +271,8 @@ func (h *ComboHandler) Preview(c *gin.Context) {
 		AllowVision:    req.AllowVision,
 		AllowVideoRead: req.AllowVideoRead,
 		ScopeAllGroups: req.ScopeAllGroups,
+		ForcedGroupID:  req.ForcedGroupID,
+		ForcedModelID:  req.ForcedModelID,
 		AccessGroupIDs: req.AccessGroupIDs,
 		Targets:        req.Targets,
 	}).toService(0)
@@ -242,6 +291,7 @@ func (h *ComboHandler) Preview(c *gin.Context) {
 		AccessGroupID:   req.AccessGroupID,
 		HasImage:        req.HasImage,
 		HasVideo:        req.HasVideo,
+		HasTools:        req.HasTools,
 		RequestedEffort: req.RequestedEffort,
 	})
 	if err != nil {

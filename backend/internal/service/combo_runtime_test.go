@@ -68,6 +68,9 @@ func (r *fakeComboRepo) LookupByKey(_ context.Context, comboKey string) (*ComboM
 }
 
 func (r *fakeComboRepo) Create(_ context.Context, combo *ComboModel) (*ComboModel, error) {
+	if _, taken := r.byKey[combo.ComboKey]; taken {
+		return nil, ErrComboExists
+	}
 	r.put(combo)
 	return combo, nil
 }
@@ -105,6 +108,21 @@ func (r *fakeComboRepo) UpdateStatus(_ context.Context, id int64, status string,
 			return nil, ErrComboConflict
 		}
 		combo.Status = status
+		combo.Revision++
+		return combo, nil
+	}
+	return nil, ErrComboNotFound
+}
+
+func (r *fakeComboRepo) UpdateForcedTarget(_ context.Context, id int64, forced ComboTargetKey, expectedRevision int64) (*ComboModel, error) {
+	for _, combo := range r.byKey {
+		if combo.ID != id {
+			continue
+		}
+		if combo.Revision != expectedRevision {
+			return nil, ErrComboConflict
+		}
+		combo.ForcedGroupID, combo.ForcedModelID = forced.GroupID, forced.ModelID
 		combo.Revision++
 		return combo, nil
 	}

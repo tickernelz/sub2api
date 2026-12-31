@@ -102,7 +102,7 @@
           <p v-if="visibleErrors.targets" class="mt-2 text-xs text-red-600 dark:text-red-400">
             {{ t(`admin.combos.validation.${visibleErrors.targets}`) }}
           </p>
-          <ComboTargetList v-if="form.targets.length" v-model="form.targets" class="mt-3" :groups="groups" :preview-rows="preview?.rows ?? []" :metrics="metrics" />
+          <ComboTargetList v-if="form.targets.length" v-model="form.targets" v-model:forced="form.forcedTarget" class="mt-3" :groups="groups" :preview-rows="preview?.rows ?? []" :metrics="metrics" />
           <p
             v-else
             class="mt-3 rounded-xl border border-dashed border-gray-300 p-6 text-center text-sm text-gray-500 dark:border-dark-600 dark:text-gray-400"
@@ -287,7 +287,7 @@ const typedModel = ref<ComboGroupModel | null>(null)
 const modelsLoading = ref(false)
 const modelsError = ref('')
 
-const previewOptions = ref<ComboPreviewOptions>({ endpoint: 'messages', media: 'text', requestedEffort: '' })
+const previewOptions = ref<ComboPreviewOptions>({ endpoint: 'messages', media: 'text', tools: false, requestedEffort: '' })
 const preview = ref<ComboPreview | null>(null)
 const metrics = ref<ComboTargetMetrics[]>([])
 const previewLoading = ref(false)
@@ -332,6 +332,7 @@ const pickedTarget = computed(() =>
         video_mode: 'auto' as const,
         registry_model: '',
         effort_levels: null,
+        effort_override: '' as const,
         excluded_account_ids: []
       }
     : null
