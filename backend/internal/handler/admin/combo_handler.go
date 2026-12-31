@@ -12,11 +12,13 @@ import (
 )
 
 type ComboHandler struct {
-	comboService *service.ComboService
+	comboService  *service.ComboService
+	apiKeyService *service.APIKeyService
+	gateway       http.Handler
 }
 
-func NewComboHandler(comboService *service.ComboService) *ComboHandler {
-	return &ComboHandler{comboService: comboService}
+func NewComboHandler(comboService *service.ComboService, apiKeyService *service.APIKeyService) *ComboHandler {
+	return &ComboHandler{comboService: comboService, apiKeyService: apiKeyService}
 }
 
 type ComboTargetRequest struct {

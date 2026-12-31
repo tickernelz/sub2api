@@ -75,6 +75,16 @@
               <button type="button" class="combo-action" :aria-label="t('admin.combos.usage.open', { key: row.combo_key })" @click="usageCombo = row">
                 <Icon name="play" size="sm" />
               </button>
+              <button
+                type="button"
+                class="combo-action"
+                :aria-label="t('admin.combos.test.open', { key: row.combo_key })"
+                :title="t('admin.combos.test.title')"
+                :data-test="`combo-test-open-${row.id}`"
+                @click="testing = row"
+              >
+                <Icon name="beaker" size="sm" />
+              </button>
               <button type="button" class="combo-action" :aria-label="t('admin.combos.diagnostics.open', { key: row.combo_key })" @click="diagnosticsCombo = row">
                 <Icon name="chart" size="sm" />
               </button>
@@ -130,6 +140,7 @@
     <ComboEditorDialog :show="editorOpen" :combo-id="editingId" :groups="groups" @close="editorOpen = false" @saved="onSaved" />
     <ComboDiagnosticsDialog :combo="diagnosticsCombo" :groups="groups" @close="diagnosticsCombo = null" @edit="editFromDiagnostics" />
     <ComboUsageDialog :combo="usageCombo" @close="usageCombo = null" />
+    <ComboTestDialog :combo="testing" :groups="groups" @close="testing = null" />
     <ComboForceDialog :combo="forcing" :groups="groups" @close="forcing = null" @saved="onForced" />
     <ConfirmDialog
       :show="deleting !== null"
@@ -151,6 +162,7 @@ import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import ComboDiagnosticsDialog from '@/components/admin/combo/ComboDiagnosticsDialog.vue'
 import ComboEditorDialog from '@/components/admin/combo/ComboEditorDialog.vue'
 import ComboForceDialog from '@/components/admin/combo/ComboForceDialog.vue'
+import ComboTestDialog from '@/components/admin/combo/ComboTestDialog.vue'
 import ComboUsageDialog from '@/components/admin/combo/ComboUsageDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DataTable from '@/components/common/DataTable.vue'
@@ -181,6 +193,7 @@ const editorOpen = ref(false)
 const editingId = ref<number | null>(null)
 const diagnosticsCombo = ref<ComboSummary | null>(null)
 const usageCombo = ref<ComboSummary | null>(null)
+const testing = ref<ComboSummary | null>(null)
 const forcing = ref<ComboSummary | null>(null)
 const deleting = ref<ComboSummary | null>(null)
 const busyId = ref<number | null>(null)

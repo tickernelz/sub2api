@@ -292,6 +292,7 @@ export default {
       errorDetails: {
         upstreamErrors: '上游错误',
         requestErrors: '请求错误',
+        comboErrors: '错误日志：{combo}，{period}',
         unresolved: '未解决',
         resolved: '已解决',
         viewErrors: '错误',

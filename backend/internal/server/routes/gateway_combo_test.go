@@ -156,6 +156,10 @@ func (r *comboTestRepo) LookupByKey(context.Context, string) (*service.ComboMode
 	return &combo, nil
 }
 
+func (r *comboTestRepo) Get(ctx context.Context, _ int64) (*service.ComboModel, error) {
+	return r.LookupByKey(ctx, comboTestAlias)
+}
+
 func (r *comboTestRepo) ListReservedAliases(context.Context) ([]string, error) {
 	return []string{comboTestAlias}, nil
 }
@@ -215,6 +219,8 @@ type comboTestGateway struct {
 	repo     *comboTestRepo
 	groups   *comboTestGroupRepo
 	accounts *compositeDispatchAccountRepo
+	combos   *service.ComboService
+	key      *service.APIKey
 }
 
 func newComboTestGateway(t *testing.T, script func(call comboTestCall, nth int) (int, string)) *comboTestGateway {
@@ -294,7 +300,7 @@ func newComboTestGateway(t *testing.T, script func(call comboTestCall, nth int) 
 		c.Set(string(servermiddleware.ContextKeyUser), servermiddleware.AuthSubject{UserID: user.ID, Concurrency: 1})
 		c.Next()
 	}), nil, nil, nil, nil, resolver, cfg)
-	return &comboTestGateway{router: router, upstream: upstream, repo: repo, groups: groups, accounts: accounts}
+	return &comboTestGateway{router: router, upstream: upstream, repo: repo, groups: groups, accounts: accounts, combos: combos, key: apiKey}
 }
 
 func (g *comboTestGateway) post(path, body string) *httptest.ResponseRecorder {

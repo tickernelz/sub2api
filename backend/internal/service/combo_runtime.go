@@ -284,6 +284,9 @@ func (s *ComboService) LoadConfigSnapshot(ctx context.Context, comboKey string) 
 	if combo == nil {
 		return nil, ErrComboNotFound
 	}
+	if ComboTrialFromContext(ctx).Covers(key) {
+		combo.Status = ComboStatusActive
+	}
 	return &ComboConfigSnapshot{Revision: combo.Revision, Combo: combo}, nil
 }
 

@@ -154,6 +154,7 @@ func registerComboRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		combos.PATCH("/:id/status", h.Admin.Combo.UpdateStatus)
 		combos.PATCH("/:id/force", h.Admin.Combo.ForceTarget)
 		combos.POST("/:id/duplicate", h.Admin.Combo.Duplicate)
+		combos.POST("/:id/test", h.Admin.Combo.Test)
 		combos.DELETE("/:id", h.Admin.Combo.Delete)
 	}
 }

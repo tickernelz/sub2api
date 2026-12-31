@@ -292,6 +292,7 @@ export default {
       errorDetails: {
         upstreamErrors: 'Upstream Errors',
         requestErrors: 'Request Errors',
+        comboErrors: 'Error log: {combo}, {period}',
         unresolved: 'Unresolved',
         resolved: 'Resolved',
         viewErrors: 'Errors',

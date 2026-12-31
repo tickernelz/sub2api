@@ -27,6 +27,12 @@ Use the lightning button in the combo list to make new requests try one model fi
 
 **Duplicate and edit** saves a draft copy with every setting and model under a free model ID, such as `work-assistant-copy`, and opens it in the editor. The original does not change.
 
+## Test a combo
+
+The beaker button in the combo list sends one real request through the combo and shows the answer, the model and account that gave it, the effort sent, the time taken and the error of every attempt that failed. It sends a short ping unless you type your own prompt, over the API you choose.
+
+A test follows the same route as a client request: priority, forced model, retries, fallback and effort. It also works on drafts and disabled combos, which clients still cannot call. It uses one of your own API keys that can reach the combo and is billed to that key. The answer is limited to 2,048 tokens; a model with a thinking budget can use that budget on top.
+
 ## Supported APIs
 
 | API | Paths |
@@ -55,7 +61,7 @@ curl https://your-host/v1/chat/completions \
 - **Reads images / Reads video** on each model decides whether it receives them. *Automatic* follows the account's `image_input_models`, then the model details below. Choose *Yes* or *No* to set it yourself.
 - **Video** is offered only for models whose accounts can pass it on unchanged, which needs the same API type on both sides. Other API types skip the model for video instead of dropping the attachment.
 - **Reasoning effort** follows `minimal < low < medium < high < xhigh < max`. Each model receives the highest level it supports without exceeding the requested one, calculated again for every attempt.
-- **Effort sent** on each model fixes one level. It is always sent, whether the client asks for more, for less or for nothing. The only exception is a tool call that the model can answer only without reasoning: the other models are tried first.
+- **Effort sent** on each model fixes one level. The list offers the levels the model supports, and every level while they are not known. The chosen level is always sent, whether the client asks for more, for less or for nothing. The only exception is a tool call that the model can answer only without reasoning: the other models are tried first.
 
 ### Model details
 
@@ -67,7 +73,7 @@ A model is matched by the name sent upstream, after account mapping:
 2. the entry of the company that made the model;
 3. what at least 80% of the listed providers agree on.
 
-When several accounts serve a model, only the levels all of them accept are used. A name that matches nothing, or matches more than one model, is shown as not known and its effort is not sent. Open **Model details** on the row to match it with a listed model or to set the levels yourself. The labels show the source: automatic, matched or custom.
+When several accounts serve a model, only the levels all of them accept are used. A name that matches nothing, or matches more than one model, is shown as not known and its effort is not sent. A Messages request converted for an OpenAI-style account still gets the gateway's usual default effort. Open **Model details** on the row to match it with a listed model or to set the levels yourself. The labels show the source: automatic, matched or custom.
 
 ### Settings a model refuses
 
@@ -82,7 +88,7 @@ Newer Claude models refuse a custom temperature, `top_p`, `top_k` or a fixed thi
 
 ## Performance panel
 
-The panel shows requests, success rate, latency, time to first token, switches between models and errors for the last hour, 24 hours or 7 days. It may suggest moving a model down, but the order changes only when an administrator saves it. Attempt records are kept for 30 days and contain no prompts, attachments or keys.
+The panel shows requests, success rate, latency, time to first token, switches between models and errors for the last hour, 24 hours or 7 days. It may suggest moving a model down, but the order changes only when an administrator saves it. **Open error log** lists the errors recorded for this combo in the same period, including attempts another model rescued. Attempt records are kept for 30 days and contain no prompts, attachments or keys.
 
 ## Configuration
 

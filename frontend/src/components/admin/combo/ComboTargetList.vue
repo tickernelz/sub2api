@@ -99,7 +99,7 @@
                   @change="update(index, { effort_override: ($event.target as HTMLSelectElement).value as ComboEffort | '' })"
                 >
                   <option value="">{{ t('admin.combos.editor.effortFollow') }}</option>
-                  <option v-for="level in COMBO_EFFORTS" :key="level" :value="level">{{ t('admin.combos.editor.effortAlways', { level }) }}</option>
+                  <option v-for="level in effortOptions(target)" :key="level" :value="level">{{ t('admin.combos.editor.effortAlways', { level }) }}</option>
                 </select>
               </label>
             </div>
@@ -259,9 +259,18 @@ function setMode(index: number, field: 'vision_mode' | 'video_mode', event: Even
   update(index, { [field]: (event.target as HTMLSelectElement).value as ComboCapabilityMode })
 }
 
-function overrideUnlisted(target: ComboTargetInput) {
+function supportedEfforts(target: ComboTargetInput) {
   const row = rowOf(target)
-  return Boolean(target.effort_override && row?.effort_known && !row.effort_levels.includes(target.effort_override))
+  return target.effort_levels ?? (row?.effort_known ? row.effort_levels : COMBO_EFFORTS)
+}
+
+function effortOptions(target: ComboTargetInput) {
+  const supported = supportedEfforts(target)
+  return COMBO_EFFORTS.filter((level) => supported.includes(level) || level === target.effort_override)
+}
+
+function overrideUnlisted(target: ComboTargetInput) {
+  return target.effort_override !== '' && !supportedEfforts(target).includes(target.effort_override)
 }
 
 function toggleForced(target: ComboTargetInput) {

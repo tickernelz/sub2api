@@ -137,6 +137,16 @@ func TestBuildOpsErrorLogsWhere_CyberPolicyStatusExemption(t *testing.T) {
 	}
 }
 
+func TestBuildOpsErrorLogsWhere_IncludeRecovered(t *testing.T) {
+	where, args := buildOpsErrorLogsWhere(&service.OpsErrorLogFilter{Model: "work-assistant", IncludeRecovered: true, View: "all"})
+	if strings.Contains(where, "status_code") {
+		t.Fatalf("IncludeRecovered must keep requests another attempt rescued\nfull: %s", where)
+	}
+	if !strings.Contains(where, "COALESCE(e.requested_model, e.model, '') = $1") || len(args) != 1 || args[0] != "work-assistant" {
+		t.Fatalf("model filter lost: %s %v", where, args)
+	}
+}
+
 func TestBuildOpsErrorLogsWhere_UserOwnershipIsDirectOnly(t *testing.T) {
 	uid := int64(42)
 	filter := &service.OpsErrorLogFilter{UserID: &uid}

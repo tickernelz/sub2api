@@ -318,6 +318,28 @@ describe('ComboTargetList', () => {
     expect(api.update.mock.calls[1][1]).toMatchObject({ forced_group_id: 0, forced_model_id: '' })
   })
 
+  it.each<[string, Partial<ComboTargetInput>, Partial<ComboPreviewRow>, string[], boolean]>([
+    ['supported levels', {}, { effort_known: true, effort_levels: ['low', 'high', 'max'] }, ['', 'low', 'high', 'max'], false],
+    ['no effort control', {}, { effort_known: true, effort_levels: [] }, [''], false],
+    ['unknown levels', {}, { effort_known: false, effort_levels: [] }, ['', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], false],
+    ['custom levels', { effort_levels: ['medium'] }, { effort_known: true, effort_levels: ['low', 'high'] }, ['', 'medium'], false],
+    ['a saved level outside the list', { effort_override: 'xhigh' }, { effort_known: true, effort_levels: ['low', 'high'] }, ['', 'low', 'high', 'xhigh'], true]
+  ])('offers only the effort the model supports: %s', async (_name, target, row, expected, warns) => {
+    const wrapper = mount(ComboTargetList, {
+      props: {
+        modelValue: [{ ...savedCombo.targets![0], ...target }],
+        groups,
+        previewRows: [{ group_id: 1, model_id: 'model-a', video_paths: [], registry_models: [], unmatched_models: [], ...row }] as unknown as ComboPreviewRow[]
+      }
+    })
+    const select = wrapper.get<HTMLSelectElement>('[data-test="combo-effort-override-0"]')
+    expect([...select.element.options].map((option) => option.value)).toEqual(expected)
+    expect(select.element.value).toBe(target.effort_override ?? '')
+    expect(wrapper.text().includes('admin.combos.editor.effortOverrideUnlisted')).toBe(warns)
+    await wrapper.setProps({ modelValue: [{ ...savedCombo.targets![0], ...target, effort_levels: ['low'] }] })
+    expect([...select.element.options].map((option) => option.value)).toEqual(target.effort_override ? ['', 'low', 'xhigh'] : ['', 'low'])
+  })
+
   it('keeps keyboard focus on the moved row and announces its position', async () => {
     const wrapper = mount(ComboTargetList, {
       props: {

@@ -140,6 +140,7 @@ type OpsErrorLogFilter struct {
 	// health lists need status<400 recovered rows; request-error endpoints do
 	// not set this flag and retain client-error semantics.
 	IncludeRecoveredUpstream bool
+	IncludeRecovered         bool
 
 	// ErrorPhasesAny / ErrorTypesAny add plain ANY() filters WITHOUT touching the
 	// special-cased single `Phase` field. With IncludeRecoveredUpstream, an ANY

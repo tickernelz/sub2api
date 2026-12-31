@@ -15,6 +15,7 @@ interface Props {
   platform?: string
   groupId?: number | null
   errorType: 'request' | 'upstream'
+  combo?: string
   resumeState?: boolean
 }
 
@@ -41,6 +42,12 @@ const viewMode = ref<'errors' | 'excluded' | 'all'>('errors')
 
 
 const modalTitle = computed(() => {
+  if (props.combo) {
+    return t('admin.ops.errorDetails.comboErrors', {
+      combo: props.combo,
+      period: t(`admin.combos.diagnostics.periods.${props.timeRange}`)
+    })
+  }
   return props.errorType === 'upstream' ? t('admin.ops.errorDetails.upstreamErrors') : t('admin.ops.errorDetails.requestErrors')
 })
 
@@ -139,9 +146,11 @@ async function fetchErrorLogs() {
     if (ownerVal) params.error_owner = ownerVal
 
 
-    const res = props.errorType === 'upstream'
-      ? await opsAPI.listUpstreamErrors(params)
-      : await opsAPI.listRequestErrors(params)
+    const res = props.combo
+      ? await opsAPI.listErrorLogs({ ...params, model: props.combo, include_recovered: '1' })
+      : props.errorType === 'upstream'
+        ? await opsAPI.listUpstreamErrors(params)
+        : await opsAPI.listRequestErrors(params)
     rows.value = res.items || []
     total.value = res.total || 0
   } catch (err) {
@@ -158,7 +167,7 @@ async function fetchErrorLogs() {
     statusCode.value = null
     phase.value = props.errorType === 'upstream' ? 'upstream' : ''
     errorOwner.value = ''
-    viewMode.value = 'errors'
+    viewMode.value = props.combo ? 'all' : 'errors'
     page.value = 1
     fetchErrorLogs()
   }
@@ -172,7 +181,8 @@ watch(
     page.value = 1
     pageSize.value = 10
     resetFilters()
-  }
+  },
+  { immediate: true }
 )
 
 watch(
