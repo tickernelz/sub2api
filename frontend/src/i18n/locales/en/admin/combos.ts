@@ -292,6 +292,7 @@ export default {
         account: 'Limit or credential',
         timeout: 'Timeout',
         rejected: 'Request refused',
+        refused: 'Claude refused',
         canceled: 'Canceled',
         unsupported_input: 'Unsupported input',
         unavailable: 'No free account',

@@ -175,6 +175,7 @@ func (r *comboRequestRunner) RunComboAttempt(ctx context.Context, call service.C
 	writer := newComboAttemptWriter(r.c.Writer, r.endpoint, r.stream, r.client)
 	attempt := r.c.Copy()
 	attempt.Writer = writer
+	writer.refused = func() bool { return service.ClaudeRefused(attempt) }
 	attemptCtx := service.WithComboAttempt(context.WithValue(ctx, ctxkey.Group, call.Entry.Group), call.UnusableAccountIDs())
 	attempt.Request = r.c.Request.Clone(attemptCtx)
 	requestmodel.ResetRequestBody(attempt.Request, body)
@@ -208,13 +209,18 @@ func (r *comboRequestRunner) RunComboAttempt(ctx context.Context, call service.C
 func (r *comboRequestRunner) outcome(ctx context.Context, attempt *gin.Context, writer *comboAttemptWriter) service.ComboAttemptOutcome {
 	outcome := service.ComboAttemptOutcome{AccountID: boundAccountIDFromGinContext(attempt)}
 	streamErrors := service.GetOpsStreamErrors(attempt)
+	refused := service.ClaudeRefused(attempt)
 	if writer.committed {
 		outcome.Committed = true
 		if len(streamErrors) > 0 {
 			outcome.Error = errComboAttemptFailed
 			outcome.StatusCode = comboFailureStatus(attempt, writer, streamErrors)
 		}
-		if ctx.Err() != nil {
+		switch {
+		case refused:
+			outcome.Error = errComboAttemptFailed
+			outcome.Reason = "Claude refused after output was sent"
+		case ctx.Err() != nil:
 			outcome.ClientCanceled = true
 			outcome.Error = ctx.Err()
 		}
@@ -236,6 +242,8 @@ func (r *comboRequestRunner) outcome(ctx context.Context, attempt *gin.Context, 
 	outcome.Error = errComboAttemptFailed
 	outcome.StatusCode = comboFailureStatus(attempt, writer, streamErrors)
 	switch {
+	case refused:
+		outcome.ErrorClass = service.ComboErrorClassRefused
 	case attempt.GetBool(comboRequestBlockedKey) || r.scope.StopsRequest(writer.status):
 		outcome.ErrorClass = service.ComboErrorClassBlocked
 	case outcome.AccountID == 0 && writer.status >= http.StatusTooManyRequests:
@@ -313,7 +321,7 @@ func (r *comboRequestRunner) replayLastFailure(alias string) {
 		writeComboStreamError(r.c, writer.status, message)
 		return
 	}
-	if writer.status < http.StatusBadRequest && !writer.failed {
+	if writer.status < http.StatusBadRequest && !writer.failedBeforeOutput() {
 		writeComboError(r.c, http.StatusBadGateway, message)
 		return
 	}

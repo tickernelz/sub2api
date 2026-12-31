@@ -297,6 +297,21 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 		}
 	}
 
+	result := func() *OpenAIForwardResult {
+		return &OpenAIForwardResult{
+			RequestID:        requestID,
+			UpstreamHeaders:  resp.Header,
+			Usage:            claudeUsageToOpenAIUsage(&usage),
+			Model:            originalModel,
+			BillingModel:     billingModel,
+			UpstreamModel:    upstreamModel,
+			UpstreamEndpoint: "/v1/messages",
+			ReasoningEffort:  reasoningEffort,
+			Stream:           false,
+			Duration:         time.Since(startTime),
+		}
+	}
+
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
 		UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
@@ -308,11 +323,7 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 			return nil, retryErr
 		}
 		writeChatCompletionsError(c, statusCode, errType, failure.message)
-		return &OpenAIForwardResult{
-			RequestID: requestID, UpstreamHeaders: resp.Header, Usage: claudeUsageToOpenAIUsage(&usage),
-			Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
-			UpstreamEndpoint: "/v1/messages", ReasoningEffort: reasoningEffort, Duration: time.Since(startTime),
-		}, failure.err
+		return result(), failure.err
 	}
 
 	if finalResp == nil {
@@ -322,6 +333,9 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 
 	normalizeAnthropicEventUsageForResponses(&apicompat.AnthropicStreamEvent{Message: finalResp}, usage)
 	UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+	if refusedWithoutAnswer(finalResp) {
+		return result(), writeChatRefusal(c)
+	}
 
 	responsesResp := apicompat.AnthropicToResponsesResponse(finalResp)
 	ccResp := apicompat.ResponsesToChatCompletions(responsesResp, originalModel)
@@ -338,18 +352,7 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 		c.JSON(http.StatusOK, ccResp)
 	}
 
-	return &OpenAIForwardResult{
-		RequestID:        requestID,
-		UpstreamHeaders:  resp.Header,
-		Usage:            claudeUsageToOpenAIUsage(&usage),
-		Model:            originalModel,
-		BillingModel:     billingModel,
-		UpstreamModel:    upstreamModel,
-		UpstreamEndpoint: "/v1/messages",
-		ReasoningEffort:  reasoningEffort,
-		Stream:           false,
-		Duration:         time.Since(startTime),
-	}, nil
+	return result(), nil
 }
 
 // handleCCStreamingFromNativeAnthropic reads Anthropic SSE events, converts each
@@ -384,6 +387,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 	var firstTokenMs *int
 	firstChunk := true
 	clientDisconnected := false
+	var reply claudeReplyGate
 
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
@@ -456,6 +460,21 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 		return false
 	}
 
+	convertEvent := func(event *apicompat.AnthropicStreamEvent) {
+		syncAnthropicResponsesUsage(anthState, usage)
+		replay.observeAnthropicEvent(event)
+		responsesEvents := apicompat.AnthropicEventToResponsesEvents(event, anthState)
+		for _, resEvt := range responsesEvents {
+			ccChunks := apicompat.ResponsesEventToChatChunks(&resEvt, ccState)
+			for _, chunk := range ccChunks {
+				writeChunk(chunk)
+			}
+		}
+		if len(responsesEvents) > 0 {
+			c.Writer.Flush()
+		}
+	}
+
 	processAnthropicEvent := func(event *apicompat.AnthropicStreamEvent) bool {
 		if firstChunk && event.Type != "ping" {
 			firstChunk = false
@@ -473,7 +492,6 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 
 		// Keep the outward Responses/Chat usage on the same normalized buckets used
 		// for billing, including converter handlers that consume event usage.
-		syncAnthropicResponsesUsage(anthState, usage)
 		normalizeAnthropicEventUsageForResponses(event, usage)
 
 		// 客户端已断开：跳过转换与写出，继续读上游直到流结束（usage 完整、
@@ -482,16 +500,12 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 			return false
 		}
 
-		replay.observeAnthropicEvent(event)
-		responsesEvents := apicompat.AnthropicEventToResponsesEvents(event, anthState)
-		for _, resEvt := range responsesEvents {
-			ccChunks := apicompat.ResponsesEventToChatChunks(&resEvt, ccState)
-			for _, chunk := range ccChunks {
-				writeChunk(chunk)
-			}
+		opening, admitted := reply.admit(event)
+		if opening != nil {
+			convertEvent(opening)
 		}
-		if len(responsesEvents) > 0 {
-			c.Writer.Flush()
+		if admitted && !clientDisconnected {
+			convertEvent(event)
 		}
 		return false
 	}
@@ -566,6 +580,14 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 	if clientDisconnected {
 		UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
 		return resultWithUsage(), nil
+	}
+
+	if reply.refused {
+		UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+		return resultWithUsage(), writeChatRefusal(c)
+	}
+	if opening := reply.release(); opening != nil {
+		convertEvent(opening)
 	}
 
 	// Finalize only after the upstream has supplied a terminal event.

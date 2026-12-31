@@ -13,6 +13,7 @@ const (
 	ComboErrorClassAccount      = "account"
 	ComboErrorClassTimeout      = "timeout"
 	ComboErrorClassRejected     = "rejected"
+	ComboErrorClassRefused      = "refused"
 	ComboErrorClassCanceled     = "canceled"
 	ComboErrorClassUnsupported  = "unsupported_input"
 	ComboErrorClassUnknown      = "unknown"
@@ -50,7 +51,7 @@ type ComboRetryDecision struct {
 
 func comboFailureCountsAgainstModel(class string) bool {
 	switch class {
-	case ComboErrorClassRejected, ComboErrorClassUnsupported, ComboErrorClassUnavailable:
+	case ComboErrorClassRejected, ComboErrorClassRefused, ComboErrorClassUnsupported, ComboErrorClassUnavailable:
 		return false
 	default:
 		return true
@@ -146,7 +147,7 @@ func DecideComboRetry(failure ComboAttemptFailure, attemptsUsed int, maxAttempts
 		decision.Action = ComboActionStopRequest
 		decision.Reason = "request refused for this key"
 		return decision
-	case ComboErrorClassRejected, ComboErrorClassTimeout, ComboErrorClassUnsupported, ComboErrorClassUnavailable:
+	case ComboErrorClassRejected, ComboErrorClassRefused, ComboErrorClassTimeout, ComboErrorClassUnsupported, ComboErrorClassUnavailable:
 		decision.Action = ComboActionNextModel
 		decision.Reason = "no retry for " + class
 		return decision

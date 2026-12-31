@@ -295,6 +295,21 @@ func (s *OpenAIGatewayService) handleResponsesBufferedFromNativeAnthropic(
 		}
 	}
 
+	result := func() *OpenAIForwardResult {
+		return &OpenAIForwardResult{
+			RequestID:        requestID,
+			UpstreamHeaders:  resp.Header,
+			Usage:            claudeUsageToOpenAIUsage(&usage),
+			Model:            originalModel,
+			BillingModel:     billingModel,
+			UpstreamModel:    upstreamModel,
+			UpstreamEndpoint: "/v1/messages",
+			ReasoningEffort:  reasoningEffort,
+			Stream:           false,
+			Duration:         time.Since(startTime),
+		}
+	}
+
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
 		UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
@@ -306,11 +321,7 @@ func (s *OpenAIGatewayService) handleResponsesBufferedFromNativeAnthropic(
 			return nil, retryErr
 		}
 		writeResponsesError(c, statusCode, errCode, failure.message)
-		return &OpenAIForwardResult{
-			RequestID: requestID, UpstreamHeaders: resp.Header, Usage: claudeUsageToOpenAIUsage(&usage),
-			Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
-			UpstreamEndpoint: "/v1/messages", ReasoningEffort: reasoningEffort, Duration: time.Since(startTime),
-		}, failure.err
+		return result(), failure.err
 	}
 
 	if finalResp == nil {
@@ -320,6 +331,9 @@ func (s *OpenAIGatewayService) handleResponsesBufferedFromNativeAnthropic(
 
 	normalizeAnthropicEventUsageForResponses(&apicompat.AnthropicStreamEvent{Message: finalResp}, usage)
 	UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+	if refusedWithoutAnswer(finalResp) {
+		return result(), writeResponsesRefusal(c)
+	}
 
 	if isClaude55SignedThinkingModel(upstreamModel) {
 		finalResp.Model = upstreamModel
@@ -343,18 +357,7 @@ func (s *OpenAIGatewayService) handleResponsesBufferedFromNativeAnthropic(
 		c.JSON(http.StatusOK, responsesResp)
 	}
 
-	return &OpenAIForwardResult{
-		RequestID:        requestID,
-		UpstreamHeaders:  resp.Header,
-		Usage:            claudeUsageToOpenAIUsage(&usage),
-		Model:            originalModel,
-		BillingModel:     billingModel,
-		UpstreamModel:    upstreamModel,
-		UpstreamEndpoint: "/v1/messages",
-		ReasoningEffort:  reasoningEffort,
-		Stream:           false,
-		Duration:         time.Since(startTime),
-	}, nil
+	return result(), nil
 }
 
 // handleResponsesStreamingFromNativeAnthropic reads Anthropic SSE events, converts
@@ -389,6 +392,7 @@ func (s *OpenAIGatewayService) handleResponsesStreamingFromNativeAnthropic(
 	var firstTokenMs *int
 	firstChunk := true
 	clientDisconnected := false
+	var reply claudeReplyGate
 
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
@@ -440,33 +444,8 @@ func (s *OpenAIGatewayService) handleResponsesStreamingFromNativeAnthropic(
 		return resultWithUsage(), fmt.Errorf("stream data interval timeout")
 	}
 
-	// 与 CC 姊妹路径（handleCCStreamingFromNativeAnthropic.writeChunk）同语义：
-	// 客户端断开后不再写出，但继续排水上游至流自然结束——Anthropic 的最终
-	// output_tokens 只在末尾 message_delta 携带，提前退出会把整段生成记成 ~1
-	// token，payg 上游照常计费而平台漏记。断连后只采集 usage，避免继续累积转换输出。
-	processAnthropicEvent := func(event *apicompat.AnthropicStreamEvent) {
-		if firstChunk && event.Type != "ping" {
-			firstChunk = false
-			ms := int(time.Since(startTime).Milliseconds())
-			firstTokenMs = &ms
-		}
-
-		if event.Type == "message_delta" && event.Usage != nil {
-			mergeAnthropicUsage(&usage, *event.Usage)
-		}
-		if event.Type == "message_start" && event.Message != nil {
-			mergeAnthropicUsage(&usage, event.Message.Usage)
-		}
-
-		// Keep terminal Responses usage aligned with the normalized billing
-		// buckets. Normalize converter input too so raw overlapping totals cannot
-		// overwrite the state when message_start/message_delta handlers run.
+	convertEvent := func(event *apicompat.AnthropicStreamEvent) {
 		syncAnthropicResponsesUsage(state, usage)
-		normalizeAnthropicEventUsageForResponses(event, usage)
-
-		if clientDisconnected {
-			return
-		}
 		events := apicompat.AnthropicEventToResponsesEvents(event, state)
 		for _, evt := range events {
 			payload, err := json.Marshal(evt)
@@ -488,6 +467,41 @@ func (s *OpenAIGatewayService) handleResponsesStreamingFromNativeAnthropic(
 		}
 		if len(events) > 0 {
 			c.Writer.Flush()
+		}
+	}
+
+	// 与 CC 姊妹路径（handleCCStreamingFromNativeAnthropic.writeChunk）同语义：
+	// 客户端断开后不再写出，但继续排水上游至流自然结束——Anthropic 的最终
+	// output_tokens 只在末尾 message_delta 携带，提前退出会把整段生成记成 ~1
+	// token，payg 上游照常计费而平台漏记。断连后只采集 usage，避免继续累积转换输出。
+	processAnthropicEvent := func(event *apicompat.AnthropicStreamEvent) {
+		if firstChunk && event.Type != "ping" {
+			firstChunk = false
+			ms := int(time.Since(startTime).Milliseconds())
+			firstTokenMs = &ms
+		}
+
+		if event.Type == "message_delta" && event.Usage != nil {
+			mergeAnthropicUsage(&usage, *event.Usage)
+		}
+		if event.Type == "message_start" && event.Message != nil {
+			mergeAnthropicUsage(&usage, event.Message.Usage)
+		}
+
+		// Keep terminal Responses usage aligned with the normalized billing
+		// buckets. Normalize converter input too so raw overlapping totals cannot
+		// overwrite the state when message_start/message_delta handlers run.
+		normalizeAnthropicEventUsageForResponses(event, usage)
+
+		if clientDisconnected {
+			return
+		}
+		opening, admitted := reply.admit(event)
+		if opening != nil {
+			convertEvent(opening)
+		}
+		if admitted && !clientDisconnected {
+			convertEvent(event)
 		}
 	}
 
@@ -551,6 +565,14 @@ func (s *OpenAIGatewayService) handleResponsesStreamingFromNativeAnthropic(
 	if clientDisconnected {
 		UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
 		return resultWithUsage(), nil
+	}
+
+	if reply.refused {
+		UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+		return resultWithUsage(), writeResponsesStreamRefusal(c, state, clientToolRestorer)
+	}
+	if opening := reply.release(); opening != nil {
+		convertEvent(opening)
 	}
 
 	// Finalize only after the upstream has supplied a terminal event.

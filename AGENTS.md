@@ -443,6 +443,17 @@ Z.AI limits request rate and concurrency per model, while the 5-hour and weekly 
 
 Verification: `cd backend && go test -tags=unit ./internal/service/ -run 'Zai|Zhipu' -count=1`
 
+### Q. Claude refusals reach the client as errors and move combos on
+
+A Claude refusal (`stop_reason: refusal`) with no answer used to reach Chat Completions and Responses clients as an empty HTTP 200, and a combo counted it as a success.
+
+- `claudeReplyGate` (`backend/internal/service/claude_refusal_reply.go`) holds `message_start` in the four converted streams until the model starts a block. A refusal before that is an HTTP 400 with the category and explanation; after reasoning only it is a stream error; after text or a tool call the output stays and ends with `content_filter`. Pings are held for at most 10 seconds.
+- Native `/v1/messages` keeps Anthropic's own refusal shape outside a combo.
+- In a combo, a refusal before output has error class `refused`: the model is not rested, every remaining Claude model is skipped and the next other model answers. When only Claude models are left, the client gets the refusal.
+- The request is never rewritten to get past the classifier.
+
+Verification: `cd backend && go test -tags=unit ./internal/service/ ./internal/handler/ -run 'Refus' -count=1`
+
 ### Retired fork features
 
 Features removed because upstream now ships an equivalent with the same behavior:
